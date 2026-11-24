@@ -70,6 +70,29 @@ export async function removeSeriesPointsBySource(sourceType: string, sourceId: s
   return res.count;
 }
 
+/** Штраф и списание сохраняются атомарно; пересчёт игровых наград их не удаляет. */
+export async function applySeriesPenalty(seriesId: string, userId: string, amount: number, reason: string, adminId: string) {
+  if (!Number.isFinite(amount) || amount >= 0 || Math.abs(amount * 10 - Math.round(amount * 10)) > 1e-8) {
+    throw new Error("Списание мини-сезона должно быть отрицательным с точностью до десятых");
+  }
+  return prisma.$transaction(async (tx) => {
+    const series = await tx.matchSeries.findUnique({ where: { id: seriesId } });
+    if (!series?.isActive) throw new Error("Мини-сезон закрыт или не найден. Обновите страницу");
+    const student = await tx.user.findUnique({ where: { id: userId }, select: { role: true } });
+    if (student?.role !== "STUDENT") throw new Error("Выберите ученика");
+    if (!seriesParticipantIds(series).includes(userId)) {
+      const played = await tx.matchParticipant.findFirst({ where: { userId, game: { session: { seriesId } } } });
+      if (!played) throw new Error("Игрок не участвует в этом мини-сезоне");
+    }
+    const rounded = roundPoints(amount);
+    const penalty = await tx.penalty.create({ data: { seriesId, targetId: userId, adminId, amount: rounded, reason } });
+    await tx.matchSeriesPoint.create({
+      data: { seriesId, userId, delta: rounded, reason: `Штраф: ${reason}`, sourceType: "PENALTY", sourceId: penalty.id },
+    });
+    return penalty;
+  });
+}
+
 export type SeriesRow = {
   userId: string;
   name: string;

@@ -400,7 +400,12 @@ model Penalty {
   admin     User     @relation("PenaltyAdmin", fields: [adminId], references: [id])
   amount    Float
   reason    String
+  /** null — общие очки школы (в том числе все штрафы до появления мини-сезонов) */
+  seriesId  String?
+  series    MatchSeries? @relation(fields: [seriesId], references: [id], onDelete: Restrict)
   createdAt DateTime @default(now())
+
+  @@index([seriesId])
 }
 
 model MatchSession {
@@ -453,6 +458,7 @@ model MatchSeries {
   createdAt      DateTime           @default(now())
   sessions       MatchSession[]
   points         MatchSeriesPoint[]
+  penalties      Penalty[]
 }
 
 /** Очки мини-сезона: победы, ничьи и MVP в его играх */

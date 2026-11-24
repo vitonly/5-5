@@ -14,33 +14,44 @@ import { formatPoints } from "@/lib/points";
 import { PlayerLink } from "@/components/PlayerLink";
 import type { Penalty, User } from "@prisma/client";
 
-type PenaltyWithUsers = Penalty & { target: User; admin: User };
+type PenaltyWithUsers = Penalty & { target: User; admin: User; series: { name: string } | null };
 type Student = User;
 
 export function AdminPenaltiesClient({
   penalties: initial,
   students,
+  activeSeries,
 }: {
   penalties: PenaltyWithUsers[];
   students: Student[];
+  activeSeries: { id: string; name: string } | null;
 }) {
   const router = useRouter();
   const [targetId, setTargetId] = useState(students[0]?.id || "");
-  const [amount, setAmount] = useState(0.5);
+  const [amount, setAmount] = useState("0.5");
+  const [scope, setScope] = useState<"SCHOOL" | "SERIES">("SCHOOL");
+  const [error, setError] = useState("");
   const [reason, setReason] = useState("");
   const [mode, setMode] = useState<"penalty" | "bonus">("penalty");
   const [busy, setBusy] = useState(false);
 
   async function submit() {
     setBusy(true);
+    setError("");
     try {
-      await fetch("/api/penalties", {
+      const res = await fetch("/api/penalties", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ targetId, amount, reason, type: mode }),
+        body: JSON.stringify({ targetId, amount, reason, type: mode, scope, seriesId: scope === "SERIES" ? activeSeries?.id : undefined }),
       });
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error || "Не удалось сохранить штраф");
+      }
       setReason("");
       router.refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось сохранить штраф");
     } finally {
       setBusy(false);
     }
@@ -56,13 +67,30 @@ export function AdminPenaltiesClient({
           {/* Тип корректировки — общий переключатель-вкладки сайта */}
           <Segmented
             value={mode}
-            onChange={setMode}
+            onChange={(value) => { setMode(value); if (value === "bonus") setScope("SCHOOL"); }}
             stretch={false}
             items={[
               { value: "penalty", label: "Штраф (−)" },
               { value: "bonus", label: "Бонус (+)" },
             ]}
           />
+          {mode === "penalty" && (
+            <div>
+              <Label htmlFor="penalty-scope">Откуда списать очки</Label>
+              <select
+                id="penalty-scope"
+                className="flex h-11 w-full rounded-[var(--radius-control)] border border-[var(--border)] bg-[var(--surface)] px-3 text-sm text-[var(--text)]"
+                value={scope}
+                onChange={(e) => setScope(e.target.value as "SCHOOL" | "SERIES")}
+                disabled={busy}
+              >
+                <option value="SCHOOL">Общие очки школы</option>
+                <option value="SERIES" disabled={!activeSeries}>Мини-сезон «Игры по сертификатам»</option>
+              </select>
+              {!activeSeries && <p className="mt-1 text-xs text-[var(--text-3)]">Списание мини-сезона доступно, когда он открыт.</p>}
+              {scope === "SERIES" && <p className="mt-1 text-xs text-[var(--text-3)]">Только очки мини-сезона «{activeSeries?.name}». Общие очки школы не изменятся.</p>}
+            </div>
+          )}
           <div>
             <Label>Игрок</Label>
             <select
@@ -78,21 +106,21 @@ export function AdminPenaltiesClient({
             </select>
           </div>
           <div>
-            <Label>Сумма</Label>
+            <Label htmlFor="penalty-amount">Сумма</Label>
             <Input
-              type="number"
-              min={0.1}
-              max={10}
-              step={0.1}
+              id="penalty-amount"
+              type="text"
+              inputMode="decimal"
               value={amount}
-              onChange={(e) => setAmount(Number(e.target.value))}
+              onChange={(e) => setAmount(e.target.value)}
             />
           </div>
           <div>
             <Label>Причина</Label>
             <Textarea value={reason} onChange={(e) => setReason(e.target.value)} />
           </div>
-          <Button onClick={submit} disabled={!targetId || !reason || busy}>
+          {error && <p role="alert" className="text-sm text-[var(--danger)]">{error}</p>}
+          <Button onClick={submit} disabled={!targetId || !reason.trim() || !amount || busy || (scope === "SERIES" && !activeSeries)}>
             {mode === "bonus" ? "Начислить бонус" : "Выдать штраф"}
           </Button>
         </CardContent>
@@ -123,6 +151,9 @@ export function AdminPenaltiesClient({
                     <span className="block">
                       <PlayerLink user={p.target} className="inline font-medium" />
                       <span className="text-[var(--text-2)]"> · {p.reason}</span>
+                    </span>
+                    <span className="block text-xs text-[var(--text-3)]">
+                      {p.seriesId ? `Мини-сезон «${p.series?.name ?? "Игры по сертификатам"}»` : "Общие очки школы"}
                     </span>
                     <span className="block text-xs text-[var(--text-3)]">
                       {formatShortDateTime(p.createdAt)} · {p.admin?.firstName}

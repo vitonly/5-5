@@ -1,7 +1,7 @@
 import type { DotaRole } from "@prisma/client";
 import { prisma } from "./db";
 import { withSnapshot } from "./match-power";
-import { addSeriesPoints, removeSeriesPointsBySource } from "./match-series";
+import { addSeriesPoints, removeSeriesPointsBySource, applySeriesPenalty } from "./match-series";
 
 export const POINT_VALUES = {
   HOMEWORK_DONE: 0.5,
@@ -604,8 +604,10 @@ export async function applyAdminAdjustment(
   userId: string,
   amount: number,
   reason: string,
-  adminId: string
+  adminId: string,
+  seriesId?: string
 ) {
+  if (seriesId) return applySeriesPenalty(seriesId, userId, amount, reason, adminId);
   const rounded = roundPoints(amount);
   if (rounded === 0) throw new Error("Сумма не может быть 0");
   const seasonId = await getActiveSeasonId();
