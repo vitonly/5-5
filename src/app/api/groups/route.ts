@@ -4,6 +4,7 @@ import { requireAdmin } from "@/lib/session";
 import { displayName } from "@/lib/utils";
 import { cleanSlots, sortSlots } from "@/lib/schedule";
 import { handleAuth } from "@/lib/api-auth";
+import { addGroupMembersToOpenVote } from "@/lib/season-participants";
 
 /**
  * Группы учеников. Всё — только для тренера.
@@ -126,11 +127,19 @@ async function patchHandler(request: NextRequest) {
         await tx.groupScheduleSlot.createMany({ data: schedule.map((s) => ({ ...s, groupId: id })) });
       }
     }
-    return tx.studentGroup.update({
+    const group = await tx.studentGroup.update({
       where: { id },
       data,
       include: { members: { select: { id: true } }, schedule: true },
     });
+    if (data.members) {
+      const season = await tx.ratingSeason.findFirst({
+        where: { votingGroupId: id, isActive: true, status: "OPEN" },
+        select: { id: true },
+      });
+      if (season) await addGroupMembersToOpenVote(tx, season.id);
+    }
+    return group;
   });
   return NextResponse.json({ group: toJson(updated) });
 }

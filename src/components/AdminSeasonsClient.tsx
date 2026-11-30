@@ -57,11 +57,15 @@ type DetailTab = "given" | "received";
 export function AdminSeasonsClient({
   seasons,
   students,
+  groups,
 }: {
   seasons: Season[];
   students: Student[];
+  groups: { id: string; name: string }[];
 }) {
   const router = useRouter();
+  const [votingGroupId, setVotingGroupId] = useState("");
+  const [linkingGroup, setLinkingGroup] = useState(false);
   const [name, setName] = useState<"AUTUMN" | "WINTER" | "SPRING">("AUTUMN");
   const [year, setYear] = useState(new Date().getFullYear());
   const [closesAt, setClosesAt] = useState("");
@@ -396,6 +400,41 @@ export function AdminSeasonsClient({
                   onSend={(ids) => saveParticipants(season.id, ids)}
                 />
               </div>
+
+              {season.isActive && season.status === "OPEN" &&
+                (!season.votingClosesAt || new Date(season.votingClosesAt) > new Date()) && !season.votingGroupId &&
+                chosen.length > 0 && groups.length > 0 && (
+                <form className="flex flex-wrap items-end gap-2" onSubmit={async event => {
+                  event.preventDefault();
+                  if (linkingGroup || !votingGroupId) return;
+                  setLinkingGroup(true);
+                  try {
+                    const response = await fetch("/api/ratings", {
+                      method: "PUT",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ action: "linkVotingGroup", seasonId: season.id, groupId: votingGroupId }),
+                    });
+                    if (!response.ok) {
+                      const data = await response.json().catch(() => ({}));
+                      toast.error(data.error || "Не удалось привязать группу");
+                      return;
+                    }
+                    router.refresh();
+                  } finally {
+                    setLinkingGroup(false);
+                  }
+                }}>
+                  <label className="grid gap-1 text-sm">
+                    Группа голосования
+                    <select className="h-9 rounded border border-[var(--border)] bg-[var(--surface)] px-2"
+                      value={votingGroupId} onChange={event => setVotingGroupId(event.target.value)}>
+                      <option value="">Выберите группу</option>
+                      {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+                    </select>
+                  </label>
+                  <Button size="sm" type="submit" disabled={!votingGroupId || linkingGroup}>Привязать группу</Button>
+                </form>
+              )}
 
               {season.status === "OPEN" && incomplete.length > 0 && (
                 <div className="flex flex-wrap gap-2">

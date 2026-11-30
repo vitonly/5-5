@@ -46,7 +46,7 @@ export function validateTelegramAuth(
 }
 
 /**
- * Вход через Telegram: находит аккаунт по Telegram ID и обновляет данные.
+ * Вход через Telegram: находит аккаунт по Telegram ID и сохраняет данные профиля сайта.
  * Новый аккаунт создаётся ТОЛЬКО для тренера (ADMIN_TELEGRAM_IDS) — остальных
  * тренер заводит сам, иначе любой человек с Telegram получал доступ к платформе.
  * Возвращает null, если такого аккаунта нет.
@@ -67,11 +67,8 @@ export async function upsertTelegramUser(data: {
   const user = await prisma.user.upsert({
     where: { telegramId },
     update: {
+      // Имя, ник и аватар из Telegram используются только при создании аккаунта.
       telegramChatId: telegramId,
-      firstName: data.first_name,
-      lastName: data.last_name || null,
-      username: data.username || null,
-      photoUrl: data.photo_url || null,
       role: isAdmin ? "ADMIN" : undefined,
     },
     create: {

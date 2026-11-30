@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { addGroupMembersToOpenVote, canAddGroupMembers } from "@/lib/season-participants";
 import { PLAYER_ROLES } from "@/lib/coach";
 import {
   calculateFinalRating,
@@ -36,7 +37,11 @@ export async function getVotingSeason() {
   const openActive = await prisma.ratingSeason.findFirst({
     where: { status: "OPEN", isActive: true },
   });
-  if (openActive) return openActive;
+  if (openActive) {
+    return canAddGroupMembers(openActive)
+      ? prisma.$transaction(tx => addGroupMembersToOpenVote(tx, openActive.id))
+      : openActive;
+  }
 
   const open = await prisma.ratingSeason.findFirst({
     where: { status: "OPEN" },
