@@ -7,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
-import { isLoginTicketToken, telegramLoginDeepLink, telegramLoginUrl } from "@/lib/telegram-login-url";
+import { isLoginTicketToken, telegramLoginUrl } from "@/lib/telegram-login-url";
 
 const TG_LOGIN_TOKEN_KEY = "tg_login_token";
 const TG_LOGIN_URL_KEY = "tg_login_url";
@@ -204,6 +204,12 @@ function LoginForm() {
     setError("");
     setLoading(true);
 
+    // Telegram открываем в соседней вкладке, а эта остаётся ждать подтверждения — иначе
+    // страница входа закрывалась и вход не завершался. Вкладку создаём сразу по нажатию
+    // (позже браузер её заблокирует), адрес подставляем после ответа сервера
+    const tab = window.open("", "_blank");
+    if (tab) tab.opener = null;
+
     try {
       const res = await fetch("/api/auth/telegram/ticket", {
         method: "POST",
@@ -211,13 +217,10 @@ function LoginForm() {
         body: JSON.stringify({ pdConsent: true }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setError(data.error || "Не удалось начать вход через Telegram");
-        return;
-      }
-      const url = telegramLoginUrl(data.token);
+      const url = res.ok ? telegramLoginUrl(data.token) : null;
       if (!url) {
-        setError("Не удалось начать вход через Telegram");
+        tab?.close();
+        setError(data.error || "Не удалось начать вход через Telegram");
         return;
       }
 
@@ -232,9 +235,10 @@ function LoginForm() {
       setBotUrl(url);
       setBotWaiting(true);
 
-      // Адрес бота страница-мост строит сама по токену
-      window.location.assign(`/login/tg?token=${encodeURIComponent(data.token)}`);
+      // Если браузер не дал открыть вкладку — остаётся кнопка «Открыть Telegram» ниже
+      if (tab) tab.location.href = url;
     } catch {
+      tab?.close();
       setError("Нет связи с сервером. Проверьте интернет и попробуйте ещё раз.");
     } finally {
       setLoading(false);
@@ -252,13 +256,8 @@ function LoginForm() {
   }, [router]);
 
   // Почему «Войти» неактивна — подсказка под кнопкой
-  const loginHint = loading
-    ? null
-    : !login || !password
-      ? "Введите логин и пароль от тренера"
-      : !pdConsent
-        ? "Отметьте согласие на обработку данных"
-        : null;
+  const loginHint =
+    !loading && login && password && !pdConsent ? "Отметьте согласие на обработку данных" : null;
 
   return (
     <Card className="rise-in w-full max-w-[420px] shadow-[var(--shadow-raised)]">
@@ -269,7 +268,7 @@ function LoginForm() {
           СТАРТ<span className="text-[var(--points)]">+</span>
         </CardTitle>
         <CardDescription className="max-w-[300px]">
-          Платформа обучения Dota. Войдите по логину и паролю от тренера.
+          Платформа обучения Dota 2
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
@@ -280,7 +279,6 @@ function LoginForm() {
               id="login"
               value={login}
               onChange={(e) => setLogin(e.target.value)}
-              placeholder="Логин от тренера"
               autoComplete="username"
             />
           </div>
@@ -292,7 +290,6 @@ function LoginForm() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handlePasswordLogin()}
-              placeholder="Пароль от тренера"
               autoComplete="current-password"
             />
           </div>
@@ -358,17 +355,8 @@ function LoginForm() {
                 {botUrl && (
                   <a
                     href={botUrl}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      const deep = telegramLoginDeepLink(botToken);
-                      if (!deep) return;
-                      window.location.assign(deep);
-                      window.setTimeout(() => {
-                        if (document.visibilityState === "visible") {
-                          window.location.assign(botUrl);
-                        }
-                      }, 400);
-                    }}
+                    target="_blank"
+                    rel="noopener noreferrer"
                     className="inline-flex min-h-[44px] items-center justify-center rounded-[var(--radius-control)] border border-[var(--points-border)] bg-[var(--points-bg)] px-4 font-medium text-[var(--points-ink)]"
                   >
                     Открыть Telegram
@@ -384,11 +372,6 @@ function LoginForm() {
             )}
           </div>
         </details>
-
-        <p className="text-center text-[13px] text-[var(--text-3)]">
-          Основной вход — логин и пароль от тренера. Telegram также можно привязать в профиле для
-          уведомлений.
-        </p>
 
         {isDev && (
           <div className="border-t border-[var(--border-soft)] pt-4">
