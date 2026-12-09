@@ -1,15 +1,13 @@
+import { after } from "next/server";
+import { announceCardMvps } from "@/lib/match-mvp";
 import { publicUserSelect } from "@/lib/public-user";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { lockSessionPower, refreshSessionPower } from "@/lib/match-power";
-import { getCoachIds } from "@/lib/coach";
 import { requireUser, requireAdmin } from "@/lib/session";
 import { balanceTeams, rebalanceTeams, reshuffleForSecondGame } from "@/lib/team-balance";
 import { displayName, parseAppDateTime, parseJsonArray, toJsonArray } from "@/lib/utils";
 import {
-  applyMatchDrawPoints,
-  applyMatchWinPointsForPlayer,
-  isOffRole,
   undoMatchGame,
   deleteMatchSession,
 } from "@/lib/points";
@@ -26,6 +24,9 @@ import {
 } from "@/lib/match-signup";
 import { handleAuth } from "@/lib/api-auth";
 import { getActiveSeries } from "@/lib/match-series";
+import { lobbyAutomationEnabled, queueDotaLobby } from "@/lib/dota-lobby";
+import { lockReplaySession } from "@/lib/card-mvp-award";
+import { recordMatchResult } from "@/lib/match-result";
 
 function parseAssignments(raw: string): TeamAssignment {
   try {
@@ -44,36 +45,6 @@ function buildAssignments(teams: ReturnType<typeof balanceTeams>): string {
     map[p.id] = { team: "DIRE", position: p.position };
   }
   return JSON.stringify(map);
-}
-
-/**
- * Сколько побед подряд у игрока в ЭТОЙ сессии (этот день), без учёта текущей игры.
- * Ничья или поражение обрывают серию.
- */
-async function getSessionWinStreakBefore(sessionId: string, userId: string): Promise<number> {
-  const games = await prisma.matchGame.findMany({
-    where: { sessionId },
-    orderBy: { gameNumber: "asc" },
-    include: {
-      participants: { where: { userId }, take: 1 },
-    },
-  });
-
-  let streak = 0;
-  for (const game of games) {
-    if (game.winnerTeam === "DRAW") {
-      streak = 0;
-      continue;
-    }
-    const p = game.participants[0];
-    if (!p) {
-      streak = 0;
-      continue;
-    }
-    if (p.won) streak += 1;
-    else streak = 0;
-  }
-  return streak;
 }
 
 async function getHandler() {
@@ -192,29 +163,8 @@ async function patchHandler(request: NextRequest) {
       where: { id: sessionId },
       data: { status: "COMPLETED" },
     });
-    // MVP-опрос только если были сыгранные игры (не «отмена без игр»)
-    let mvp: {
-      sent: number;
-      skippedNoTg: number;
-      skippedVoted: number;
-      failed: number;
-      total: number;
-    } | null = null;
-    let mvpError: string | null = null;
-    if (session.games.length > 0) {
-      try {
-        const { sendMvpVoteInvites } = await import("@/lib/match-mvp");
-        mvp = await sendMvpVoteInvites(sessionId);
-      } catch (e) {
-        mvpError = e instanceof Error ? e.message : "Не удалось отправить MVP в TG";
-        console.error("[completeSession] MVP invites:", e);
-      }
-    }
-    return NextResponse.json({
-      session: { id: sessionId, status: "COMPLETED" },
-      mvp,
-      mvpError,
-    });
+    after(() => announceCardMvps(sessionId).catch(error => console.error("[card MVP] summary", error)));
+    return NextResponse.json({ session: { id: sessionId, status: "COMPLETED" } });
   }
 
   if (body.action === "updateTeams") {
@@ -497,8 +447,9 @@ async function patchHandler(request: NextRequest) {
 
   if (body.action === "startSession") {
     try {
+      const lobby = body.manual !== true && lobbyAutomationEnabled() ? await queueDotaLobby(sessionId, 1) : null;
       const updated = await startMatchSession(sessionId);
-      return NextResponse.json({ session: updated });
+      return NextResponse.json({ session: updated, lobby });
     } catch (e) {
       return NextResponse.json(
         { error: e instanceof Error ? e.message : "Не удалось стартовать" },
@@ -507,162 +458,30 @@ async function patchHandler(request: NextRequest) {
     }
   }
 
-  if (!winnerTeam) {
+  if (body.action === "queueDotaLobby") {
+    try {
+      const lobby = await queueDotaLobby(sessionId, Number(body.gameNumber));
+      return NextResponse.json({ lobby });
+    } catch (error) {
+      return NextResponse.json({ error: error instanceof Error ? error.message : "Не удалось поставить лобби в очередь" }, { status: 400 });
+    }
+  }
+
+  if (winnerTeam !== "RADIANT" && winnerTeam !== "DIRE" && winnerTeam !== "DRAW") {
     return NextResponse.json({ error: "Укажите победителя" }, { status: 400 });
   }
-
-  if (session.status !== "IN_PROGRESS") {
-    return NextResponse.json(
-      { error: "Сначала нажмите «Старт сессии» (все за ПК)" },
-      { status: 400 }
-    );
-  }
-
-  const nextGameNumber = gameNumber || session.games.length + 1;
-  const isDraw = winnerTeam === "DRAW";
-  const useGame2 =
-    nextGameNumber >= 2 &&
-    session.teamAssignmentsGame2 &&
-    session.teamAssignmentsGame2 !== "{}";
-  if (useGame2 && !session.lineupsGame2Confirmed) {
-    return NextResponse.json(
-      { error: "Сначала утвердите состав на 2-ю игру (кнопка ниже состава)" },
-      { status: 400 }
-    );
-  }
-  const assignments = parseAssignments(
-    useGame2 ? session.teamAssignmentsGame2! : session.teamAssignments
-  );
-  const radiantIds = Object.entries(assignments)
-    .filter(([, a]) => a.team === "RADIANT")
-    .map(([id]) => id);
-  const direIds = Object.entries(assignments)
-    .filter(([, a]) => a.team === "DIRE")
-    .map(([id]) => id);
-  const allIds =
-    radiantIds.length === 5 && direIds.length === 5
-      ? [...radiantIds, ...direIds]
-      : [
-          ...parseJsonArray(session.radiantPlayerIds),
-          ...parseJsonArray(session.direPlayerIds),
-        ];
-
-  // Стрик для +2 — только в рамках этой сессии (одного дня), не между субботами
-  const sessionStreakBefore: Record<string, number> = {};
-  await Promise.all(
-    allIds.map(async (userId) => {
-      sessionStreakBefore[userId] = await getSessionWinStreakBefore(sessionId, userId);
-    })
-  );
-
-  // Снимок профильного стрика до начисления (для отмены)
-  const profilesBefore = await prisma.playerProfile.findMany({
-    where: { userId: { in: allIds } },
-  });
-  const streakMap = Object.fromEntries(profilesBefore.map((p) => [p.userId, p.winStreak]));
-
-  const game = await prisma.matchGame.create({
-    data: {
-      sessionId,
-      gameNumber: nextGameNumber,
-      winnerTeam,
-      participants: {
-        create: [
-          ...radiantIds.map((userId) => ({
-            userId,
-            team: "RADIANT",
-            won: !isDraw && winnerTeam === "RADIANT",
-            prevWinStreak: streakMap[userId] ?? 0,
-            pointsAwarded: 0,
-          })),
-          ...direIds.map((userId) => ({
-            userId,
-            team: "DIRE",
-            won: !isDraw && winnerTeam === "DIRE",
-            prevWinStreak: streakMap[userId] ?? 0,
-            pointsAwarded: 0,
-          })),
-        ],
-      },
-    },
-    include: { participants: true },
-  });
-
-  // Тренер играет, но очки не получает: очки — награда для учеников
-  const coachIds = await getCoachIds();
-
-  if (isDraw) {
-    for (const userId of allIds) {
-      const delta = coachIds.has(userId) ? 0 : await applyMatchDrawPoints(userId, game.id, session.seriesId);
-      await prisma.matchParticipant.updateMany({
-        where: { gameId: game.id, userId },
-        data: { pointsAwarded: delta },
-      });
-      // Ничья обрывает дневную/профильную серию
-      await prisma.playerProfile.update({
-        where: { userId },
-        data: { winStreak: 0 },
-      });
-    }
+  try {
+    const game = await prisma.$transaction(async tx => {
+      await lockReplaySession(tx, sessionId);
+      const current = await tx.matchSession.findUniqueOrThrow({ where: { id: sessionId } });
+      const number = Number(gameNumber ?? (await tx.matchGame.count({ where: { sessionId } })) + 1);
+      if (!Number.isInteger(number) || number < 1) throw new Error("Укажите номер карты");
+      return recordMatchResult(tx, current, number, winnerTeam);
+    }, { timeout: 20_000 });
     return NextResponse.json({ game });
+  } catch (error) {
+    return NextResponse.json({ error: error instanceof Error ? error.message : "Не удалось сохранить результат" }, { status: 400 });
   }
-
-  const winnerIds = winnerTeam === "RADIANT" ? radiantIds : direIds;
-  const loserIds = winnerTeam === "RADIANT" ? direIds : radiantIds;
-
-  // Средняя сила команд — по замороженной силе дня, а не по текущим профилям
-  const power = await lockSessionPower(sessionId, [...winnerIds, ...loserIds]);
-  const winnerAvg =
-    winnerIds.reduce((sum, id) => sum + (power[id] ?? 0), 0) / Math.max(winnerIds.length, 1);
-  const loserAvg =
-    loserIds.reduce((sum, id) => sum + (power[id] ?? 0), 0) / Math.max(loserIds.length, 1);
-
-  for (const userId of allIds) {
-    const won = winnerIds.includes(userId);
-    const profile = await prisma.playerProfile.findUnique({ where: { userId } });
-    if (!profile) continue;
-
-    if (won) {
-      // +2 только если это 2-я (и далее) победа подряд В ЭТОЙ сессии/день
-      const dayWinStreak = (sessionStreakBefore[userId] ?? 0) + 1;
-      const position = assignments[userId]?.position ?? 0;
-      const secondaryRoles = parseSecondaryRoles(
-        profile.secondaryRoles,
-        profile.secondaryRole
-      );
-      const delta = coachIds.has(userId)
-        ? 0
-        : await applyMatchWinPointsForPlayer(
-            userId,
-            dayWinStreak,
-            winnerAvg,
-            loserAvg,
-            game.id,
-            {
-              primaryRole: profile.primaryRole,
-              secondaryRoles,
-              position,
-              offRole: isOffRole(profile.primaryRole, position),
-              seriesId: session.seriesId,   // игра мини-сезона — очки в его таблицу
-            }
-          );
-      await prisma.playerProfile.update({
-        where: { userId },
-        data: { wins: { increment: 1 }, winStreak: dayWinStreak },
-      });
-      await prisma.matchParticipant.updateMany({
-        where: { gameId: game.id, userId },
-        data: { pointsAwarded: delta },
-      });
-    } else {
-      await prisma.playerProfile.update({
-        where: { userId },
-        data: { losses: { increment: 1 }, winStreak: 0 },
-      });
-    }
-  }
-
-  return NextResponse.json({ game });
 }
 
 async function deleteHandler(request: NextRequest) {

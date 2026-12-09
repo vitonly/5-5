@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import type { Prisma } from "@prisma/client";
 
 /**
  * «Замороженная» сила игроков 5на5.
@@ -17,20 +18,20 @@ import { parsePowerSnapshot, type PowerMap } from "@/lib/match-power-snapshot";
  * Заморозить силу игроков сессии: кого ещё нет в снимке — записать текущую силу из профиля.
  * Уже замороженных не трогаем. Возвращает силу для всех переданных игроков.
  */
-export async function lockSessionPower(sessionId: string, userIds: string[]): Promise<PowerMap> {
-  const session = await prisma.matchSession.findUnique({
+export async function lockSessionPower(sessionId: string, userIds: string[], db: Prisma.TransactionClient = prisma): Promise<PowerMap> {
+  const session = await db.matchSession.findUnique({
     where: { id: sessionId },
     select: { powerSnapshot: true },
   });
   const snapshot = parsePowerSnapshot(session?.powerSnapshot);
   const missing = userIds.filter((id) => snapshot[id] === undefined);
   if (missing.length) {
-    const profiles = await prisma.playerProfile.findMany({
+    const profiles = await db.playerProfile.findMany({
       where: { userId: { in: missing } },
       select: { userId: true, finalRating: true },
     });
     for (const p of profiles) snapshot[p.userId] = p.finalRating;
-    await prisma.matchSession.update({
+    await db.matchSession.update({
       where: { id: sessionId },
       data: { powerSnapshot: JSON.stringify(snapshot) },
     });

@@ -6,7 +6,8 @@ import { prisma } from "@/lib/db";
 import { getDaySummary } from "@/lib/match-summary";
 import { seriesScoreByGame1Roster } from "@/lib/match-score";
 import { teamDisplayName } from "@/lib/team-names";
-import { heroInfo } from "@/lib/replay";
+import { formatDuration, heroInfo } from "@/lib/replay";
+import type { MatchMvpCard } from "@/lib/mvp-card";
 import { absolutePublicUrl, localUploadPath } from "@/lib/telegram";
 import { displayName, parseJsonArray } from "@/lib/utils";
 import { formatShortDate } from "@/lib/format";
@@ -102,6 +103,69 @@ const C = {
   danger: "#ff8a80",
 };
 
+export async function buildMatchMvpImage(card: MatchMvpCard, options: { artwork?: boolean } = {}) {
+  const hero = card.heroId == null ? null : heroInfo(card.heroId);
+  const [art, logo] = await Promise.all([
+    options.artwork === false ? null : remoteSrc(hero?.banner ?? null),
+    readFile(path.join(process.cwd(), "public", "brand", "start-plus-icon.png"))
+      .then(buffer => `data:image/png;base64,${buffer.toString("base64")}`).catch(() => null),
+  ]);
+  const numbers = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
+  const name = [...card.playerName];
+  const shortName = name.length > 40 ? `${name.slice(0, 39).join("")}…` : card.playerName;
+  const teamName = card.team === "RADIANT" ? "Radiant" : "Dire";
+  const stats = [
+    ["K / D / A", card.kda],
+    ["Урон по героям", numbers.format(card.heroDamage)],
+    ["Урон по строениям", numbers.format(card.towerDamage)],
+  ];
+
+  fontsCache ??= await loadFonts();
+  return new ImageResponse((
+    <div style={{ display: "flex", position: "relative", width: "100%", height: "100%", flexDirection: "column",
+      backgroundColor: "#0b2529", backgroundImage: "linear-gradient(130deg,#102f33 0%,#0b2529 55%,#101e23 100%)",
+      color: C.text, padding: 52, fontFamily: F.body }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 25, color: C.muted }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 14, fontWeight: 600 }}>
+          {logo && <img src={logo} width={44} height={44} alt="" />}
+          <span>СТАРТ+ · {card.seriesName ? [...card.seriesName].slice(0, 28).join("") : "Субботние 5×5"}</span>
+        </div>
+        <span>{formatShortDate(card.date)}</span>
+      </div>
+      <div style={{ display: "flex", position: "relative", flexDirection: "column", flex: 1, marginTop: 25, padding: "30px 34px",
+        justifyContent: "space-between", background: "#15363a", border: "1px solid #2a5558", borderRadius: 20, overflow: "hidden" }}>
+        {art && <img src={art} alt="" width={630} height={370}
+          style={{ position: "absolute", right: 0, top: 0, height: "100%", objectFit: "cover", objectPosition: "center" }} />}
+        {art && <div style={{ display: "flex", position: "absolute", inset: 0,
+          backgroundImage: "linear-gradient(90deg,#15363a 20%,#15363a 38%,rgba(15,37,42,.78) 62%,rgba(10,26,30,.18) 100%)" }} />}
+        <div style={{ display: "flex", alignItems: "center", gap: 16, fontSize: 24 }}>
+          <span style={{ display: "flex", background: C.gold, color: C.goldInk, fontFamily: F.display, borderRadius: 8, padding: "9px 15px" }}>MVP</span>
+          <span style={{ display: "flex", fontWeight: 600 }}>Карта {card.game}</span>
+        </div>
+        <div style={{ display: "flex", width: 795, flexDirection: "column", gap: 8 }}>
+          <span style={{ display: "flex", fontFamily: F.display, fontSize: name.length > 26 ? 36 : 56, wordBreak: "break-word" }}>{shortName}</span>
+          <span style={{ display: "flex", color: C.muted, fontSize: 25 }}>{hero?.name ?? "Герой не указан"} · {teamName}</span>
+        </div>
+        <div style={{ display: "flex", alignItems: "baseline", gap: 13, color: C.gold, fontSize: 28, fontWeight: 600 }}>
+          <span style={{ display: "flex", fontFamily: F.mono, fontSize: 46 }}>{numbers.format(card.score)}</span>
+          <span>из 100 за MVP</span>
+        </div>
+      </div>
+      <div style={{ display: "flex", gap: 14, marginTop: 19 }}>
+        {stats.map(([label, value]) => <div key={label} style={{ display: "flex", flex: 1, flexDirection: "column", gap: 4,
+          border: "1px solid #29484b", borderRadius: 12, padding: "13px 19px", background: "#102d31" }}>
+          <span style={{ display: "flex", color: C.muted, fontSize: 19 }}>{label}</span>
+          <span style={{ display: "flex", fontFamily: F.mono, fontSize: 29 }}>{value}</span>
+        </div>)}
+      </div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 18, fontSize: 22, color: C.muted }}>
+        <span>Radiant {card.radiantScore}:{card.direScore} Dire · {formatDuration(card.durationSec)}</span>
+        <span style={{ display: "flex", color: C.gold, fontWeight: 600 }}>+{numbers.format(card.points)} в зачёт</span>
+      </div>
+    </div>
+  ), { width: 1080, height: 720, fonts: fontsCache });
+}
+
 export type DaySummaryImageResult =
   | { ok: true; response: ImageResponse; date: Date; filename: string }
   | { ok: false; status: number; error: string };
@@ -119,6 +183,7 @@ export async function buildDaySummaryImage(sessionId: string): Promise<DaySummar
   const radiant = parseJsonArray(session.radiantPlayerIds);
   const dire = parseJsonArray(session.direPlayerIds);
   const ids = new Set<string>([...radiant, ...dire, ...summary.awards.map((a) => a.userId), ...summary.hall.map((h) => h.userId)]);
+  for (const card of summary.cardMvps) ids.add(card.userId);
   if (summary.mvp) ids.add(summary.mvp.userId);
   for (const uid of summary.predictions?.correctUserIds ?? []) ids.add(uid);
   const users = await prisma.user.findMany({
@@ -169,6 +234,11 @@ export async function buildDaySummaryImage(sessionId: string): Promise<DaySummar
         </div>
       </div>
 
+      {summary.cardMvps.map(card => (
+        <div key={card.game} style={{ display: "flex", fontFamily: F.display, fontSize: 34, color: C.gold }}>
+          MVP карты {card.game} · {nameOf(card.userId)} · {card.score.toFixed(1)}
+        </div>
+      ))}
       {summary.mvp && mvpUser && (
         <div style={{ display: "flex", alignItems: "center", gap: 40 }}>
           <div style={{ display: "flex", width: 300, height: 300, borderRadius: 28, overflow: "hidden", border: `5px solid ${C.gold}`, background: C.line, alignItems: "center", justifyContent: "center" }}>

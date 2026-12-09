@@ -132,7 +132,7 @@ export async function getSeriesLeaderboard(series: { id: string; participantIds:
       points: roundPoints(mine.reduce((s, l) => s + l.delta, 0)),
       wins: played.filter((p) => p.won).length,
       games: played.length,
-      mvp: mine.filter((l) => l.sourceType === "MATCH_MVP").length,
+      mvp: mine.filter((l) => (l.sourceType === "MATCH_MVP" || l.sourceType === "MATCH_CARD_MVP")).length,
     };
   });
   return rows.sort((a, b) => b.points - a.points || b.wins - a.wins || a.name.localeCompare(b.name, "ru"));

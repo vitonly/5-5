@@ -10,6 +10,8 @@ import { fmtPoints, getLesson, getModule } from "@/lib/poligon/core";
 import { PageHeader } from "@/components/ui/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { VLessonIllustration } from "@/components/poligon/VLessonIllustration";
+import { GDLessonExtra } from "@/components/poligon/GDLessonExtra";
 import { Blocks } from "@/components/poligon/Blocks";
 import { LessonDoneButton } from "@/components/poligon/LessonDoneButton";
 import { NoAccess } from "@/components/poligon/NoAccess";
@@ -60,6 +62,8 @@ export default async function LessonPage({ params }: { params: Promise<{ module:
       )}
 
       <article className="surface-card p-4 min-[720px]:p-6">
+        {mod.code === "v" && <VLessonIllustration lessonId={lesson.id} />}
+        {(mod.code === "g" || mod.code === "d") && <GDLessonExtra lessonId={lesson.id} />}
         <Blocks blocks={lesson.blocks} />
       </article>
       {related.length > 0 && <details className="mt-4 rounded-[var(--radius-control)] border border-[var(--border)] px-4 py-2">
@@ -71,9 +75,10 @@ export default async function LessonPage({ params }: { params: Promise<{ module:
           })}
         </ul>
       </details>}
+      {(mod.code === "g" || mod.code === "d") && <Button asChild className="mt-4"><Link href={`/poligon/${mod.code}?tab=test`}>Потренироваться по модулю →</Link></Button>}
       {lesson.practiceVariantId && (
         <Button asChild className="mt-4">
-          <Link href={`/poligon/${mod.code}/test/${lesson.practiceVariantId}`}>Отработать навык в Excel →</Link>
+          <Link href={`/poligon/${mod.code}/test/${lesson.practiceVariantId}`}>{mod.code === "b" ? "Отработать навык в Excel →" : "Отработать навык →"}</Link>
         </Button>
       )}
 

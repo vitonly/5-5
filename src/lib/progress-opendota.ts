@@ -3,7 +3,8 @@
  * Окно по умолчанию: с 1-го числа текущего месяца МСК. Реплеи/заметки не трогаем.
  */
 import { prisma } from "@/lib/db";
-import { APP_TIMEZONE, parseAppDateTime } from "@/lib/utils";
+import { notifyChatId, sendTelegramMessage } from "@/lib/telegram";
+import { APP_TIMEZONE, displayName, parseAppDateTime } from "@/lib/utils";
 
 const RANKED_LOBBY = 7;
 const THROTTLE_MS = 20 * 60_000; // мягкий sync с страницы — не чаще 20 мин
@@ -58,6 +59,29 @@ export function moscowWeekMondayKey(anchor = new Date()): string {
   return moscowDayKey(mon);
 }
 
+export function currentGameWeek(now = new Date()) {
+  const start = parseAppDateTime(moscowWeekMondayKey(now));
+  const end = new Date(start.getTime() + 7 * 86400000);
+  const format = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short", timeZone: APP_TIMEZONE });
+  return { start, end, label: format.formatRange(start, new Date(end.getTime() - 1)) };
+}
+
+export async function getWeeklyGameLeaders() {
+  const { start, end, label } = currentGameWeek();
+  const totals = await prisma.progressLog.groupBy({
+    by: ["userId"],
+    where: { user: { role: "STUDENT" }, date: { gte: start, lt: end } },
+    _sum: { soloGames: true, partyGames: true },
+  });
+  const top = totals.map(row => ({ id: row.userId, games: (row._sum.soloGames ?? 0) + (row._sum.partyGames ?? 0) }))
+    .filter(row => row.games > 0)
+    .sort((a, b) => b.games - a.games || a.id.localeCompare(b.id)).slice(0, 5);
+  const users = await prisma.user.findMany({ where: { id: { in: top.map(row => row.id) } },
+    select: { id: true, firstName: true, lastName: true, username: true } });
+  const names = new Map(users.map(user => [user.id, displayName(user)]));
+  return { label, players: top.map(row => ({ ...row, name: names.get(row.id) ?? "Игрок" })) };
+}
+
 export type WeeklyProgressPoint = {
   label: string;
   solo: number;
@@ -68,7 +92,7 @@ export type WeeklyProgressPoint = {
 /** Агрегат ProgressLog по неделям (пн МСК) — для графика в профиле. */
 export async function getWeeklyProgressSeries(
   userId: string,
-  weeks = 8
+  weeks = 4
 ): Promise<WeeklyProgressPoint[]> {
   const thisMonday = moscowWeekMondayKey();
   const startNoon = parseAppDateTime(`${thisMonday}T12:00`);
@@ -161,7 +185,8 @@ export async function syncProgressFromOpenDota(
   userId: string,
   opts?: { force?: boolean; fromDayKey?: string }
 ): Promise<SyncUserResult> {
-  const profile = await prisma.playerProfile.findUnique({ where: { userId } });
+  const profile = await prisma.playerProfile.findUnique({ where: { userId },
+    include: { user: { select: { telegramChatId: true, telegramId: true, role: true } } } });
   if (!profile?.steamAccountId) {
     return { userId, ok: false, private: false, noSteam: true, daysUpdated: 0, rankedFound: 0 };
   }
@@ -218,17 +243,19 @@ export async function syncProgressFromOpenDota(
       m.start_time >= fromStartSec
   );
 
-  // Приватность: нет profile в OpenDota, либо recent matches совсем пустые
-  const hasProfile = Boolean(playerRes.ok && playerRes.data?.profile?.personaname);
-  let privateFlag = !hasProfile;
-  if (!privateFlag && matches.length === 0) {
+  // Пустая выборка за месяц возможна и при открытой истории.
+  let visibility: "visible" | "unavailable" | "unknown" = "unknown";
+  if (playerRes.ok && playerRes.data && matchesRes.data.length > 0) {
+    visibility = "visible";
+  } else if (playerRes.ok && playerRes.data) {
     const anyRes = await fetchJson<OdMatch[]>(
       `https://api.opendota.com/api/players/${accountId}/matches?limit=5`
     );
-    if (anyRes.ok && Array.isArray(anyRes.data) && anyRes.data.length === 0) {
-      privateFlag = true;
+    if (anyRes.ok && Array.isArray(anyRes.data)) {
+      visibility = anyRes.data.length ? "visible" : "unavailable";
     }
   }
+  const privateFlag = visibility === "unknown" ? profile.dotaMatchesPrivate : visibility === "unavailable";
 
   const byDay = new Map<string, { solo: number; party: number }>();
   for (const m of matches) {
@@ -264,13 +291,36 @@ export async function syncProgressFromOpenDota(
     daysUpdated++;
   }
 
-  await prisma.playerProfile.update({
-    where: { userId },
+  await prisma.playerProfile.updateMany({
+    where: { userId, steamAccountId: accountId },
     data: {
-      dotaMatchesPrivate: privateFlag,
+      dotaMatchesPrivate: visibility === "unknown" ? undefined : privateFlag,
+      dotaPrivacyNoticeAccountId: visibility === "visible" ? null : undefined,
       dotaMatchesSyncedAt: new Date(),
     },
   });
+
+  const chatId = notifyChatId(profile.user);
+  if (visibility === "unavailable" && profile.user.role === "STUDENT" && chatId && /^\d+$/.test(chatId)) {
+    const claimed = await prisma.playerProfile.updateMany({
+      where: { userId, steamAccountId: accountId, dotaMatchesPrivate: true,
+        OR: [{ dotaPrivacyNoticeAccountId: null }, { dotaPrivacyNoticeAccountId: { not: accountId } }] },
+      data: { dotaPrivacyNoticeAccountId: accountId },
+    });
+    if (claimed.count) {
+      let delivered = false;
+      try {
+        delivered = await sendTelegramMessage(chatId,
+          "СТАРТ+ пока не видит историю матчей твоего аккаунта Dota 2. Проверь в настройках игры, включён ли «Общедоступный профиль матчей» (Expose Public Match Data). " +
+          "Также проверь Dota ID в профиле СТАРТ+. Когда история появится в OpenDota, сайт повторит расчёт недельных очков. Пока история недоступна, штрафов за игры нет.");
+      } finally {
+        if (!delivered) await prisma.playerProfile.updateMany({
+          where: { userId, steamAccountId: accountId, dotaPrivacyNoticeAccountId: accountId },
+          data: { dotaPrivacyNoticeAccountId: null },
+        });
+      }
+    }
+  }
 
   return {
     userId,

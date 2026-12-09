@@ -1,11 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser, requireAdmin } from "@/lib/session";
 import {
-  castMvpVote,
   getMvpAdminBreakdown,
   getMvpStatusForUser,
-  resolveMvpIfReady,
-  sendMvpVoteInvites,
 } from "@/lib/match-mvp";
 import { handleAuth } from "@/lib/api-auth";
 
@@ -15,7 +12,7 @@ async function getHandler(request: NextRequest) {
   if (!sessionId) {
     return NextResponse.json({ error: "sessionId" }, { status: 400 });
   }
-  await resolveMvpIfReady(sessionId).catch(() => null);
+
 
   if (request.nextUrl.searchParams.get("admin") === "1") {
     await requireAdmin();
@@ -27,53 +24,9 @@ async function getHandler(request: NextRequest) {
   return NextResponse.json({ status });
 }
 
-async function postHandler(request: NextRequest) {
-  const user = await requireUser();
-  const body = await request.json();
-  const { sessionId, nomineeId, action } = body as {
-    sessionId?: string;
-    nomineeId?: string;
-    action?: string;
-  };
-
-  if (action === "sendInvites") {
-    await requireAdmin();
-    if (!sessionId) {
-      return NextResponse.json({ error: "sessionId" }, { status: 400 });
-    }
-    const report = await sendMvpVoteInvites(sessionId);
-    return NextResponse.json({ ok: true, ...report });
-  }
-
-  if (action === "resolve") {
-    await requireAdmin();
-    if (!sessionId) {
-      return NextResponse.json({ error: "sessionId" }, { status: 400 });
-    }
-    const result = await resolveMvpIfReady(sessionId);
-    return NextResponse.json({ result });
-  }
-
-  if (!sessionId || !nomineeId) {
-    return NextResponse.json(
-      { error: "Укажите sessionId и nomineeId" },
-      { status: 400 }
-    );
-  }
-
-  try {
-    const result = await castMvpVote({
-      sessionId,
-      voterId: user.id,
-      nomineeId: String(nomineeId),
-    });
-    return NextResponse.json({ ok: true, ...result });
-  } catch (e) {
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : "Ошибка" },
-      { status: 400 }
-    );
-  }
+async function postHandler() {
+  await requireUser();
+  return NextResponse.json({ error: "Голосование закрыто. MVP определяется по демке каждой карты." }, { status: 410 });
 }
 
 // Нет входа / нет прав — ответ 401 / 403, а не «ошибка сервера»

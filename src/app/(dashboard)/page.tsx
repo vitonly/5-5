@@ -1,20 +1,18 @@
-import Link from "next/link";
+import { HomeOverview } from "@/components/home/HomeOverview";
+import { cardMvps } from "@/lib/replay";
 import { withSnapshot } from "@/lib/match-power-snapshot";
 import { prisma } from "@/lib/db";
 import { getSessionUser } from "@/lib/session";
-import { TopPlayerCard } from "@/components/TopPlayerCard";
-import { HomeLiveStreams } from "@/components/HomeLiveStreams";
-import { VideoCard } from "@/components/VideoCard";
-import { SectionHeader } from "@/components/home/SectionHeader";
-import { LastMatchCard } from "@/components/home/LastMatchCard";
+import type { LastMatchCard } from "@/components/home/LastMatchCard";
 import { teamDisplayName } from "@/lib/team-names";
 import { seriesScoreByGame1Roster } from "@/lib/match-score";
 import { hasGame2Lineup } from "@/lib/match-predictions";
 import { parseJsonArray } from "@/lib/utils";
-import { MotionChip } from "@/components/fx/MotionChip";
 import { extractTwitchLogin } from "@/lib/twitch";
 import { getActiveSeasonId, getSeasonLeaderboard } from "@/lib/points";
 import { SEASON_LABELS } from "@/lib/labels";
+
+import { getWeeklyGameLeaders } from "@/lib/progress-opendota";
 
 export const dynamic = "force-dynamic";
 
@@ -23,8 +21,9 @@ export default async function HomePage() {
   const viewer = await getSessionUser();
   const seasonId = await getActiveSeasonId();
 
-  const [activeSeason, leaderboard, latestVideos, streamMaterials, lastSession] =
+  const [weeklyGames, activeSeason, leaderboard, latestVideos, streamMaterials, lastSession] =
     await Promise.all([
+      getWeeklyGameLeaders(),
       seasonId ? prisma.ratingSeason.findUnique({ where: { id: seasonId } }) : null,
       getSeasonLeaderboard(seasonId),
       prisma.learningMaterial.findMany({
@@ -42,6 +41,7 @@ export default async function HomePage() {
         include: {
           games: { select: { gameNumber: true, winnerTeam: true }, orderBy: { gameNumber: "asc" } },
           predictions: { select: { userId: true, gameNumber: true, pick: true } },
+          replays: { select: { gameNumber: true, data: true } },
           mvpVotes: { select: { nomineeId: true } },
         },
       }),
@@ -75,9 +75,6 @@ export default async function HomePage() {
         username: e.username,
         photoUrl: p.user.photoUrl,
         finalRating: p.finalRating,
-        rankTier: p.rankTier,
-        seasonCoefficient: p.seasonCoefficient,
-        mmr: p.mmr,
         primaryRole: p.primaryRole,
         wins: p.wins,
         losses: p.losses,
@@ -86,8 +83,7 @@ export default async function HomePage() {
     })
     .filter((p): p is NonNullable<typeof p> => p !== null);
 
-  const withPoints = players.filter((p) => p.totalPoints > 0);
-  const top3 = [withPoints[0] ?? null, withPoints[1] ?? null, withPoints[2] ?? null];
+  const leaders = players.filter((p) => p.totalPoints > 0).slice(0, 3);
 
   /* --- итоги последнего 5v5 (MVP опционален) --- */
   let lastMatch: React.ComponentProps<typeof LastMatchCard> | null = null;
@@ -96,6 +92,7 @@ export default async function HomePage() {
     const dire = parseJsonArray(lastSession.direPlayerIds);
     const predIds = [...new Set(lastSession.predictions.map((p) => p.userId))];
     const voteNomineeIds = [...new Set(lastSession.mvpVotes.map((v) => v.nomineeId))];
+    const cards = cardMvps(lastSession.replays);
     const people = await prisma.user.findMany({
       where: {
         id: {
@@ -103,6 +100,7 @@ export default async function HomePage() {
             ...radiant,
             ...dire,
             ...(lastSession.mvpWinnerId ? [lastSession.mvpWinnerId] : []),
+            ...cards.map(m => m.userId),
             ...predIds,
             ...voteNomineeIds,
           ],
@@ -187,73 +185,22 @@ export default async function HomePage() {
           ? (mvpSide === "RADIANT") === radiantWins > direWins
           : null,
       mvpTied,
+      cards: cards.flatMap(m => byId[m.userId] ? [{ game: m.game, player: byId[m.userId] }] : []),
       correctPredictors,
     };
   }
 
   const seasonTitle = activeSeason ? `${SEASON_LABELS[activeSeason.name]} ${activeSeason.year}` : null;
 
-
   return (
-    <div className="space-y-10 min-[720px]:space-y-14">
-      {/* Подиум */}
-      <section aria-labelledby="top-title">
-        <div className="mb-6 text-center min-[720px]:mb-10">
-          {seasonTitle && <p className="eyebrow mb-2">{seasonTitle} · очки сезона</p>}
-          <h1 id="top-title" className="min-[720px]:text-[44px] min-[720px]:leading-[50px] min-[720px]:tracking-[-0.02em]">
-            Топ игроков
-          </h1>
-        </div>
-
-        {players.length === 0 ? (
-          <p className="surface-card px-4 py-10 text-center text-sm text-[var(--text-2)]">
-            Игроки появятся здесь, как только добавятся ученики.
-          </p>
-        ) : (
-          <div className="flex items-end justify-center gap-2.5 min-[400px]:gap-3.5 min-[720px]:gap-10 xl:gap-14">
-            <div className="pb-1.5 min-[720px]:pb-2">
-              <TopPlayerCard player={top3[1]} rank={2} viewer={viewer} />
-            </div>
-            <div className="pb-5 min-[720px]:pb-10">
-              <TopPlayerCard player={top3[0]} rank={1} viewer={viewer} />
-            </div>
-            <div>
-              <TopPlayerCard player={top3[2]} rank={3} viewer={viewer} />
-            </div>
-          </div>
-        )}
-        <div className="mt-4 flex justify-center empty:hidden">
-          <MotionChip />
-        </div>
-        {/* На главной — только пьедестал; вся таблица в «Статистике» */}
-        {players.length > 0 && (
-          <div className="mt-4 flex justify-center">
-            <Link href="/stats" className="press inline-flex min-h-10 items-center gap-1 rounded-full px-3 text-[14px] font-medium text-[var(--points)] hover:bg-[var(--points-bg)]">
-              Вся таблица очков <span aria-hidden>→</span>
-            </Link>
-          </div>
-        )}
-      </section>
-
-      {lastMatch && <LastMatchCard {...lastMatch} />}
-
-      {/* Медиа */}
-      {(streamMaterials.length > 0 || latestVideos.length > 0) && (
-        <section className="space-y-10">
-          <HomeLiveStreams materialByLogin={materialByLogin} />
-
-          {latestVideos.length > 0 && (
-            <div>
-              <SectionHeader title="Последние видео" href="/materials" linkLabel="Все материалы" />
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {latestVideos.map((v) => (
-                  <VideoCard key={v.id} title={v.title} url={v.url} description={v.description} materialId={v.id} />
-                ))}
-              </div>
-            </div>
-          )}
-        </section>
-      )}
-    </div>
+    <HomeOverview
+      weeklyGames={weeklyGames}
+      viewer={viewer}
+      seasonTitle={seasonTitle}
+      leaders={leaders}
+      lastMatch={lastMatch}
+      latestVideos={latestVideos}
+      materialByLogin={materialByLogin}
+    />
   );
 }

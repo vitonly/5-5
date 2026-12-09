@@ -131,8 +131,11 @@ model User {
   materialViews       MaterialView[]
   lessonAttendances   LessonAttendance[]
   progressLogs        ProgressLog[]
+  weeklyReviews       WeeklyReplayReview[]
+  weeklyGameSettlements WeeklyGameSettlement[]
   lessonSessionsCreated LessonSession[]  @relation("LessonCreator")
   achievements        UserAchievement[]
+  cardSkinUnlocks     CardSkinUnlock[]
   ratingSnapshots     RatingSnapshot[]
   matchPredictions    MatchPrediction[]
   matchSeriesPoints   MatchSeriesPoint[]
@@ -140,6 +143,7 @@ model User {
   poligonLessonsDone  PoligonLessonDone[]
   poligonQuizResults  PoligonQuizResult[]
   poligonPcRuns       PoligonPcRun[]
+  poligonVPractices   PoligonVPractice[]
   poligonDiag         PoligonDiag?
 }
 
@@ -222,6 +226,20 @@ model ProgressLog {
   @@index([userId, date])
 }
 
+model WeeklyReplayReview {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  matchId     String
+  takeaway    String
+  submittedAt DateTime @default(now())
+  acceptedAt  DateTime?
+  declinedAt  DateTime?
+
+  @@unique([userId, matchId])
+  @@index([submittedAt, acceptedAt])
+}
+
 model LearningMaterial {
   id          String       @id @default(cuid())
   type        MaterialType @default(VIDEO)
@@ -255,6 +273,7 @@ model PlayerProfile {
   steamAccountId    Int?
   /** История матчей Steam/OpenDota недоступна (профиль скрыт) */
   dotaMatchesPrivate Boolean  @default(false)
+  dotaPrivacyNoticeAccountId Int?
   /** Последний успешный/неуспешный sync рейтинговых матчей в дневник */
   dotaMatchesSyncedAt DateTime?
   mmr               Int?
@@ -271,9 +290,18 @@ model PlayerProfile {
   wins              Int       @default(0)
   losses            Int       @default(0)
   totalPoints       Float     @default(0)
+  selectedCardSkin  String    @default("classic")
   winStreak         Int       @default(0)
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
+}
+
+model CardSkinUnlock {
+  userId String
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  skinId String
+
+  @@id([userId, skinId])
 }
 
 model RatingSeason {
@@ -284,7 +312,14 @@ model RatingSeason {
   isActive    Boolean      @default(false)
   openedAt    DateTime?
   closedAt    DateTime?
-  /** Дедлайн конца сезона → автосброс очков платформы */
+  finalizedAt DateTime?
+  finalSnapshot Json?
+  /** Формат бюллетеня: 1 — общая оценка, 2 — шесть аспектов. */
+  skillVotingVersion Int @default(1)
+  weeklyActivityStartsAt DateTime?
+  votingGroupId String?
+  lateVoteDeadlines Json?
+  /** Плановая дата конца сезона. Закрытие подтверждает тренер. */
   closesAt    DateTime?
   /** Дедлайн только голосования → автозакрытие оценок без сброса очков */
   votingClosesAt DateTime?
@@ -294,8 +329,23 @@ model RatingSeason {
   peerRatings PeerRating[]
   vibeVotes   VibeVote[]
   pointLogs   PointLog[]
+  weeklyGameSettlements WeeklyGameSettlement[]
+  achievements UserAchievement[]
 
   @@unique([name, year])
+}
+
+model WeeklyGameSettlement {
+  seasonId String
+  season   RatingSeason @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  userId   String
+  user     User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  week     String
+  applied  Boolean @default(true)
+  preparedEntries Json?
+  preparedAccountId Int?
+
+  @@id([seasonId, userId, week])
 }
 
 model PeerRating {
@@ -308,6 +358,7 @@ model PeerRating {
   target    User         @relation("Target", fields: [targetId], references: [id], onDelete: Cascade)
   /** Оценка силы 0–100 */
   score     Int          @default(50)
+  aspectScores Json?
   /** legacy — не используются в формуле */
   mechanics Int          @default(5)
   macro     Int          @default(5)
@@ -431,6 +482,7 @@ model MatchSession {
   rsvps                 MatchRsvp[]
   mvpVotes              MatchDayMvpVote[]
   replays               MatchReplay[]
+  lobbyJobs             DotaLobbyJob[]
   /** Прогнозы открыты админом (закрываются стартом сессии) */
   predictionsOpen       Boolean            @default(false)
   /** Сила игроков, замороженная при сборке составов (JSON { userId: сила }) — см. lib/match-power.ts */
@@ -441,6 +493,23 @@ model MatchSession {
   series                MatchSeries?       @relation(fields: [seriesId], references: [id], onDelete: SetNull)
 
   @@index([seriesId])
+}
+
+model DotaLobbyJob {
+  id          String @id @default(cuid())
+  sessionId   String
+  session     MatchSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  gameNumber  Int
+  roster      Json
+  status      String @default("QUEUED")
+  lobbyId     String?
+  dotaMatchId String?
+  error       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([sessionId, gameNumber])
+  @@index([status, createdAt])
 }
 
 /**
@@ -561,6 +630,8 @@ model UserAchievement {
   id            String    @id @default(cuid())
   userId        String
   user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  seasonId      String?
+  season        RatingSeason? @relation(fields: [seasonId], references: [id], onDelete: SetNull)
   code          String
   tier          Int
   pointsAwarded Float     @default(0)
@@ -568,7 +639,7 @@ model UserAchievement {
   /** Когда ученик увидел окно «Новая ачивка» */
   seenAt        DateTime?
 
-  @@unique([userId, code, tier])
+  @@unique([seasonId, userId, code, tier])
   @@index([userId])
 }
 
@@ -761,6 +832,24 @@ model PoligonPcRun {
 }
 
 /** Входная диагностика конкурсанта: одна попытка на ученика (сбросить может тренер) */
+model PoligonVPractice {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mode      String
+  activity  String
+  status    String
+  revision  Int      @default(0)
+  seed      Int
+  snapshot  Json
+  state     Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([mode, status])
+}
+
 model PoligonDiag {
   id          String    @id @default(cuid())
   userId      String    @unique

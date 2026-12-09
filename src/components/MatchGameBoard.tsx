@@ -152,6 +152,15 @@ export function MatchGameBoard({
         </div>
       )}
 
+      {game.replay?.mvp && (
+        <p className="mb-2 text-sm font-semibold">
+          {game.replay.mvp.winnerId && userMap[game.replay.mvp.winnerId]
+            ? `MVP карты: ${userMap[game.replay.mvp.winnerId].firstName} ${userMap[game.replay.mvp.winnerId].username ?? ""} · ${game.replay.mvp.ranking[0].score.toFixed(1)} / 100`
+            : game.replay.mvp.tiedUserIds?.length
+              ? `Ничья за MVP · тренер выбирает среди игроков: ${game.replay.mvp.tiedUserIds.map(id => userMap[id]?.username || userMap[id]?.firstName || "Игрок").join(", ")}`
+              : "Для определения MVP нужны полные данные демки и привязанные игроки."}
+        </p>
+      )}
       {game.replay ? (
         <ReplayLanes
           replay={game.replay}
@@ -161,7 +170,7 @@ export function MatchGameBoard({
           rightName={game.direName}
           userMap={userMap}
           viewer={viewer}
-          mvpId={mvpId}
+          mvpId={game.replay.mvp ? game.replay.mvp.winnerId : mvpId}
         />
       ) : (
         <>

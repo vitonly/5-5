@@ -9,6 +9,9 @@ export function telegramApiBase(): string {
 
 export function telegramBotUrl(token: string, method: string): string {
   const m = method.replace(/^\//, "");
+  if (process.env.TELEGRAM_USE_LOCAL_EGRESS === "true") {
+    return `http://127.0.0.1:19472/bot${token}/${m}`;
+  }
   return `${telegramApiBase()}/bot${token}/${m}`;
 }
 

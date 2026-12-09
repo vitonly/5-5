@@ -88,10 +88,15 @@ async function postHandler(request: NextRequest) {
     if (!sources.length) return NextResponse.json({ error: "Тренер ещё не прикрепил Приложение 9" }, { status: 400 });
     // Исходники попытки не меняются при последующей замене вложений тренером.
     workbook._b_sources = JSON.stringify(sources.map((source) => ({ ...source, name: source.label })));
-  } else if (mod.code === "b" && variant.kind === "championship"
+  } else if ((mod.code === "b" || mod.code === "g") && variant.kind === "championship"
     && variant.sourceFiles.some((file) => !file.builtinUrl)) {
     const source = await prisma.poligonVariantFile.findFirst({ where: { variantId: variant.id }, select: { id: true } });
-    if (!source) return NextResponse.json({ error: "Тренер ещё не прикрепил Приложение 9" }, { status: 400 });
+    if (!source) {
+      const error = mod.code === "g"
+        ? "Наставник ещё не прикрепил разрешённое исходное видео"
+        : "Тренер ещё не прикрепил Приложение 9";
+      return NextResponse.json({ error }, { status: 400 });
+    }
   }
 
   const now = new Date();

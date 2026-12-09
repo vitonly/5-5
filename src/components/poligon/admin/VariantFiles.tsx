@@ -60,7 +60,7 @@ export function VariantFiles({ variantId, hint, files }: { variantId: string; hi
           </Button>
         </div>
       ))}
-      <input ref={ref} type="file" className="hidden" onChange={(e) => add(e.target.files?.[0])} />
+      <input ref={ref} type="file" className="hidden" accept={variantId.startsWith("g-") ? ".mp4,.avi,.mov,.webm" : undefined} onChange={(e) => add(e.target.files?.[0])} />
       <div>
         <Button variant="outline" size="sm" onClick={() => ref.current?.click()} disabled={busy}>
           {busy ? "Загружаю…" : "Приложить файл"}

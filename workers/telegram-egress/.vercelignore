@@ -1,0 +1,6 @@
+.env*
+.vercel
+vps.mjs
+vps.service
+nginx-location.conf
+*.test.mjs

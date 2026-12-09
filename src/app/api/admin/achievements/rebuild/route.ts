@@ -22,7 +22,7 @@ function page(rows: RebuildRow[], applied: boolean, awardPoints: boolean) {
   const status = applied
     ? `<p class="ok">✅ Применено. Старые ачивки и их очки удалены, новые выданы ${awardPoints ? "<b>с очками</b>" : "<b>без очков</b>"}, ученикам отправлено сводное сообщение в Telegram. Автовыдача включена.</p>`
     : `<p>Это <b>предпросмотр</b> — ничего не изменено.</p>
-       <form method="post" onsubmit="return confirm('Удалить все ачивки и выдать заново? Ученикам придёт сообщение в Telegram.')">
+       <form method="post" onsubmit="return confirm('Пересчитать ачивки текущего сезона? Ученикам придёт сообщение в Telegram.')">
          Применить:
          <button name="points" value="0">без очков за прошлое</button>
          <button name="points" value="1">с очками за прошлое</button>
@@ -37,7 +37,7 @@ th{font-size:12px;color:#5c6b69;text-transform:uppercase;letter-spacing:.04em}.n
 a{color:#0b7a80;font-weight:600}
 button{font:inherit;font-weight:600;color:#fff;background:#0b7a80;border:0;border-radius:8px;padding:6px 12px;margin:0 4px;cursor:pointer}
 </style></head><body>
-<h1 style="font-size:20px">Пересчёт ачивок по всей истории</h1>
+<h1 style="font-size:20px">Пересчёт ачивок текущего сезона</h1>
 ${status}
 <p>Учеников: ${rows.length} · ачивок к выдаче: ${rows.reduce((s, r) => s + r.unlocked.length, 0)} · очков за них: <b>+${num(totalNew)}</b> · будет снято старых очков: <b>−${num(totalOld)}</b></p>
 <table><thead><tr><th>Ученик</th><th class="n">Ачивок</th><th class="n">Очки</th><th class="n">Снимем</th><th>Что откроется</th></tr></thead><tbody>${body}</tbody></table>
@@ -70,7 +70,7 @@ async function postHandler(req: Request) {
   const awardPoints = form?.get("points") === "1";
   if ((await achievementsLive()) && form?.get("force") !== "1") {
     return new Response(
-      "Пересборка уже выполнялась. Повторная удалит все ачивки и снова разошлёт сообщения. Если точно нужно — отметьте «пересобрать ещё раз».",
+      "Повторная пересборка пересчитает ачивки текущего сезона и снова разошлёт сообщения. Для запуска отметьте «пересобрать ещё раз».",
       { status: 409, headers: { "content-type": "text/plain; charset=utf-8" } }
     );
   }

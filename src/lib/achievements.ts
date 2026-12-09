@@ -2,14 +2,16 @@ import { prisma } from "@/lib/db";
 import { withSnapshot } from "@/lib/match-power-snapshot";
 import { countCorrectPredictionDays } from "@/lib/match-predictions";
 import { playerG1Side, seriesScoreByGame1Roster } from "@/lib/match-score";
-import { addPoints, positionForMatchGame } from "@/lib/points";
+import { positionForMatchGame } from "@/lib/points";
+import type { Prisma, RatingSeason } from "@prisma/client";
 import { absolutePublicUrl, notifyChatId, sendTelegramMessage } from "@/lib/telegram";
 import { APP_TIMEZONE, displayName } from "@/lib/utils";
 import type { ReplayData } from "@/lib/replay";
+import { CARD_SKINS } from "@/lib/card-skins";
 
 /*
  * Ачивки СТАРТ+.
- * Считаются по всей истории платформы.
+ * Считаются отдельно для каждого сезона.
  * Уровни: 1 бронза (0 очков) · 2 серебро (+0.5) · 3 золото (+1).
  * Секретные — один уровень «серебро» (+0.5); условие видит только тот, кто получил ачивку.
  * Открытая ачивка хранится в UserAchievement и больше не отбирается.
@@ -41,6 +43,7 @@ export type AchievementStats = {
   hwSpeedster: number;
   bookworm: number;
   matchesPlayed: number;
+  rankedDailyStreak: number;
   matchWinStreak: number;
   winPositions: number;
   comebacks: number;
@@ -74,7 +77,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { code: "regular", title: "Завсегдатай", description: "Посетить {n} занятий", category: "lessons", icon: "calendar-check", metric: "lessonsAttended", tiers: [{ tier: 1, need: 10 }, { tier: 2, need: 25 }, { tier: 3, need: 35 }] },
   { code: "iron_streak", title: "Железная серия", description: "{n} занятий подряд без пропусков", category: "lessons", icon: "flame", metric: "lessonStreak", tiers: [{ tier: 1, need: 10 }, { tier: 2, need: 20 }, { tier: 3, need: 30 }] },
   { code: "diary", title: "Аналитик", description: "Заполнять дневник прогресса {n} дней подряд (в тот же день)", category: "lessons", icon: "notebook-pen", metric: "diaryStreak", tiers: [{ tier: 1, need: 30 }, { tier: 2, need: 60 }, { tier: 3, need: 90 }] },
-  { code: "bookworm", title: "Книжный червь", description: "Открыть все материалы на сайте", category: "lessons", icon: "book-open", metric: "bookworm", tiers: SECRET, secret: true },
+  { code: "bookworm", title: "Книжный червь", description: "Открыть все материалы, опубликованные в текущем сезоне", category: "lessons", icon: "book-open", metric: "bookworm", tiers: SECRET, secret: true },
 
   // Домашки
   { code: "first_excellent", title: "Отличник", description: "Получить «отлично» за домашку", category: "homework", icon: "badge-check", metric: "hwExcellent", tiers: [{ tier: 1, need: 1 }] },
@@ -96,8 +99,9 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { code: "carried", title: "Тащил как мог", description: "Проиграть, но иметь самый большой нетворс в игре (по демке)", category: "matches", icon: "dumbbell", metric: "carried", tiers: SECRET, secret: true },
 
   // MVP
-  { code: "mvp", title: "MVP", description: "Стать MVP дня {n} раз", category: "mvp", icon: "star", metric: "mvpCount", tiers: [{ tier: 1, need: 1 }, { tier: 2, need: 3 }, { tier: 3, need: 10 }] },
-  { code: "mvp_loss", title: "MVP в поражении", description: "Стать MVP дня, когда твоя команда проиграла серию", category: "mvp", icon: "star-half", metric: "mvpInLoss", tiers: SECRET, secret: true },
+  { code: "ranked_daily_streak", title: "Месяц в игре", description: "{n} дней подряд по одному или больше рейтинговых матчей в день", category: "matches", icon: "flame", metric: "rankedDailyStreak", tiers: [{ tier: 1, need: 30 }] },
+  { code: "mvp", title: "MVP", description: "Стать MVP {n} раз", category: "mvp", icon: "star", metric: "mvpCount", tiers: [{ tier: 1, need: 1 }, { tier: 2, need: 3 }, { tier: 3, need: 10 }] },
+  { code: "mvp_loss", title: "MVP в поражении", description: "Стать MVP в поражении", category: "mvp", icon: "star-half", metric: "mvpInLoss", tiers: SECRET, secret: true },
 ];
 
 const DEF_BY_CODE = Object.fromEntries(ACHIEVEMENTS.map((a) => [a.code, a]));
@@ -144,7 +148,15 @@ function longestDayRun(days: number[]) {
 }
 
 /** Общие данные для всех учеников (кэш на время одного прохода) */
+type AchievementSeason = Pick<RatingSeason, "id" | "openedAt" | "createdAt">;
+
+const getAchievementSeason = () => prisma.ratingSeason.findFirst({
+  where: { isActive: true }, select: { id: true, openedAt: true, createdAt: true },
+});
+
 type SharedData = {
+  seasonId: string;
+  from: Date;
   replays: { sessionId: string; radiantWin: boolean | null; data: unknown }[];
   materialsTotal: number;
   ratingById: Record<string, number>;
@@ -162,17 +174,18 @@ type SharedData = {
   >;
 };
 
-async function loadShared(): Promise<SharedData> {
+async function loadShared(season: AchievementSeason): Promise<SharedData> {
+  const from = season.openedAt ?? season.createdAt;
   const [replays, materialsTotal, profiles, sessions] = await Promise.all([
     // Игры мини-сезона («Игры по сертификатам») в ачивках не считаются
     prisma.matchReplay.findMany({
-      where: { session: { seriesId: null } },
+      where: { session: { seriesId: null, date: { gte: from } } },
       select: { sessionId: true, radiantWin: true, data: true },
     }),
-    prisma.learningMaterial.count(),
+    prisma.learningMaterial.count({ where: { createdAt: { gte: from } } }),
     prisma.playerProfile.findMany({ select: { userId: true, finalRating: true } }),
     prisma.matchSession.findMany({
-      where: { seriesId: null },
+      where: { seriesId: null, date: { gte: from } },
       select: {
         id: true,
         radiantPlayerIds: true,
@@ -185,6 +198,8 @@ async function loadShared(): Promise<SharedData> {
     }),
   ]);
   return {
+    seasonId: season.id,
+    from,
     replays,
     materialsTotal,
     ratingById: Object.fromEntries(profiles.map((p) => [p.userId, p.finalRating])),
@@ -192,22 +207,22 @@ async function loadShared(): Promise<SharedData> {
   };
 }
 
-export async function computeAchievementStats(userId: string, shared?: SharedData): Promise<AchievementStats> {
+async function computeAchievementStats(userId: string, common: SharedData): Promise<AchievementStats> {
   const now = new Date();
-  const common = shared ?? (await loadShared());
+  const { from } = common;
 
-  const [attendances, lessonSessions, excellent, assignments, participants, mvpSessions, diaryLogs, viewed] =
+  const [attendances, lessonSessions, excellent, assignments, participants, mvpSessions, diaryLogs, viewed, rankedDays] =
     await Promise.all([
-      prisma.lessonAttendance.findMany({ where: { userId, present: true }, select: { sessionId: true } }),
-      prisma.lessonSession.findMany({ where: { date: { lte: now } }, select: { id: true }, orderBy: { date: "asc" } }),
-      prisma.homeworkSubmission.count({ where: { studentId: userId, excellent: true } }),
+      prisma.lessonAttendance.findMany({ where: { userId, present: true, session: { date: { gte: from, lte: now } } }, select: { sessionId: true } }),
+      prisma.lessonSession.findMany({ where: { date: { gte: from, lte: now } }, select: { id: true }, orderBy: { date: "asc" } }),
+      prisma.homeworkSubmission.count({ where: { studentId: userId, excellent: true, assignment: { createdAt: { gte: from } } } }),
       prisma.homeworkAssignment.findMany({
-        where: { studentId: userId },
+        where: { studentId: userId, createdAt: { gte: from } },
         select: { deadline: true, createdAt: true, submission: { select: { submittedAt: true } } },
         orderBy: { deadline: "asc" },
       }),
       prisma.matchParticipant.findMany({
-        where: { userId, game: { session: { seriesId: null } } },
+        where: { userId, game: { session: { seriesId: null, date: { gte: from } } } },
         select: {
           won: true,
           game: {
@@ -221,9 +236,10 @@ export async function computeAchievementStats(userId: string, shared?: SharedDat
         },
         orderBy: { game: { createdAt: "asc" } },
       }),
-      prisma.matchSession.findMany({ where: { mvpWinnerId: userId, seriesId: null }, select: { id: true } }),
-      prisma.progressLog.findMany({ where: { userId }, select: { date: true, createdAt: true } }),
-      prisma.materialView.count({ where: { userId } }),
+      prisma.matchSession.findMany({ where: { mvpWinnerId: userId, seriesId: null, date: { gte: from } }, select: { id: true } }),
+      prisma.progressLog.findMany({ where: { userId, createdAt: { gte: from } }, select: { date: true, createdAt: true } }),
+      prisma.materialView.count({ where: { userId, viewedAt: { gte: from }, material: { createdAt: { gte: from } } } }),
+      prisma.progressLog.findMany({ where: { userId, gamesPlayed: { gt: 0 }, date: { gte: from } }, select: { date: true } }),
     ]);
 
   // Занятия
@@ -235,6 +251,11 @@ export async function computeAchievementStats(userId: string, shared?: SharedDat
     .filter((l) => mskDayNumber(new Date(l.createdAt)) === mskDayNumber(new Date(l.date)))
     .map((l) => mskDayNumber(new Date(l.date)));
   const diaryStreak = longestDayRun(diaryDays);
+  // В дневнике хранится число игр за день. Учитываем только дни, целиком попавшие в сезон.
+  const firstFullDay = mskDayNumber(new Date(from.getTime() - 1)) + 1;
+  const today = mskDayNumber(now);
+  const rankedDailyStreak = longestDayRun(rankedDays.map(({ date }) => mskDayNumber(date))
+    .filter((day) => day >= firstFullDay && day <= today));
 
   // Домашки
   const past = assignments.filter((a) => new Date(a.deadline) <= now);
@@ -304,10 +325,16 @@ export async function computeAchievementStats(userId: string, shared?: SharedDat
   let butcher = 0;
   let angel = 0;
   let carried = 0;
+  let cardWins = 0, cardWinsInLoss = 0;
   for (const r of common.replays) {
     const players = (r.data as ReplayData | null)?.players ?? [];
     const me = players.find((p) => p.userId === userId);
     if (!me) continue;
+    const mvp = (r.data as ReplayData | null)?.mvp;
+    if (mvp?.winnerId === userId && mvp.awarded) {
+      cardWins++;
+      if (r.radiantWin != null && (me.team === "RADIANT") !== r.radiantWin) cardWinsInLoss++;
+    }
     if (me.kills >= 20) butcher++;
     if (me.assists >= 25) angel++;
     if (r.radiantWin == null) continue;
@@ -330,6 +357,7 @@ export async function computeAchievementStats(userId: string, shared?: SharedDat
     hwSpeedster,
     bookworm: common.materialsTotal > 0 && viewed >= common.materialsTotal ? 1 : 0,
     matchesPlayed: participants.length,
+    rankedDailyStreak,
     matchWinStreak: maxStreak(participants.map((p) => p.won)),
     winPositions: positions.size,
     comebacks,
@@ -338,9 +366,9 @@ export async function computeAchievementStats(userId: string, shared?: SharedDat
     butcher,
     angel,
     carried,
-    mvpCount: mvpSessions.length,
-    mvpInLoss,
-    predictionsCorrect: await countCorrectPredictionDays(userId),
+    mvpCount: mvpSessions.length + cardWins,
+    mvpInLoss: mvpInLoss + cardWinsInLoss,
+    predictionsCorrect: await countCorrectPredictionDays(userId, from),
   };
 }
 
@@ -403,7 +431,9 @@ function pointsWord(n: number) {
 function achievementLine(a: UnlockedAchievement) {
   const def = achievementDef(a.code);
   const tierName = def?.secret ? "секретная" : TIER_LABELS[a.tier];
-  return `🏅 «${a.title}» — ${tierName}${a.points > 0 ? `, ${pointsWord(a.points)}` : ""}\n<i>${a.description}</i>`;
+  const skin = CARD_SKINS.find(({ reward }) => reward?.code === a.code && reward.tier === a.tier);
+  const rewardLine = skin ? `\nСкин в коллекции: «${skin.name}»` : "";
+  return `🏅 «${a.title}» — ${tierName}${a.points > 0 ? `, ${pointsWord(a.points)}` : ""}\n<i>${a.description}</i>${rewardLine}`;
 }
 
 /** Сообщение в Telegram о новых ачивках */
@@ -417,7 +447,7 @@ async function notifyTelegram(userId: string, items: UnlockedAchievement[], summ
   if (!chatId) return;
   const link = absolutePublicUrl("/profile?tab=achievements");
   const head = summary
-    ? `🎉 <b>Ачивки на СТАРТ+</b>\nМы пересчитали ачивки за всё время — у тебя открыто ${items.length}:`
+    ? `🎉 <b>Ачивки на СТАРТ+</b>\nВ этом сезоне у тебя открыто ${items.length}:`
     : items.length > 1
       ? `🎉 <b>Новые ачивки!</b>`
       : `🎉 <b>Новая ачивка!</b>`;
@@ -433,35 +463,57 @@ async function notifyTelegram(userId: string, items: UnlockedAchievement[], summ
   }
 }
 
-/** Проверить и выдать новые ачивки. Возвращает только что открытые. */
+async function lockActiveAchievementSeason(tx: Prisma.TransactionClient, seasonId: string) {
+  const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "RatingSeason" WHERE id = ${seasonId} AND "isActive" FOR UPDATE`;
+  return rows.length > 0;
+}
+
+async function awardAchievement(tx: Prisma.TransactionClient, seasonId: string, userId: string,
+  def: AchievementDef, tier: Tier, points: number) {
+  const keys = { seasonId, userId, code: def.code, tier };
+  const inserted = await tx.userAchievement.createMany({ data: { ...keys, pointsAwarded: points }, skipDuplicates: true });
+  if (!inserted.count) return null;
+  const skin = CARD_SKINS.find(({ reward }) => reward?.code === def.code && reward.tier === tier);
+  if (skin) await tx.cardSkinUnlock.createMany({ data: { userId, skinId: skin.id }, skipDuplicates: true });
+  if (points > 0) {
+    await tx.pointLog.create({ data: {
+      userId, seasonId, delta: points,
+      reason: `Ачивка: «${def.title}» (${def.secret ? "секретная" : TIER_LABELS[tier]})`,
+      sourceType: "ACHIEVEMENT", sourceId: `${seasonId}:${def.code}:${tier}`,
+    } });
+    await tx.playerProfile.updateMany({ where: { userId }, data: { totalPoints: { increment: points } } });
+  }
+  return toUnlocked(await tx.userAchievement.findUniqueOrThrow({ where: { seasonId_userId_code_tier: keys } }));
+}
+
+/** Проверить и выдать новые ачивки текущего сезона. */
 export async function checkAchievements(userId: string, shared?: SharedData) {
   if (!(await achievementsLive())) return [];
-  const [stats, existing] = await Promise.all([
-    computeAchievementStats(userId, shared),
-    prisma.userAchievement.findMany({ where: { userId }, select: { code: true, tier: true } }),
+  const season = shared ? null : await getAchievementSeason();
+  const common = shared ?? (season ? await loadShared(season) : null);
+  if (!common) return [];
+  const [stats, existing, ownedSkins] = await Promise.all([
+    computeAchievementStats(userId, common),
+    prisma.userAchievement.findMany({ where: { userId, seasonId: common.seasonId }, select: { code: true, tier: true } }),
+    prisma.cardSkinUnlock.findMany({ where: { userId }, select: { skinId: true } }),
   ]);
   const have = new Set(existing.map((e) => `${e.code}:${e.tier}`));
-  const created: UnlockedAchievement[] = [];
-
-  for (const { def, tier } of reachedTiers(stats)) {
-    if (have.has(`${def.code}:${tier}`)) continue;
-    const points = TIER_POINTS[tier];
-    try {
-      const row = await prisma.userAchievement.create({
-        data: { userId, code: def.code, tier, pointsAwarded: points },
-      });
-      if (points > 0) {
-        await addPoints(userId, points, `Ачивка: «${def.title}» (${def.secret ? "секретная" : TIER_LABELS[tier]})`, {
-          type: "ACHIEVEMENT",
-          id: `${def.code}:${tier}`,
-        });
-      }
-      const u = toUnlocked(row);
-      if (u) created.push(u);
-    } catch {
-      // уже выдана параллельным запросом (unique) — пропускаем
+  const missing = reachedTiers(stats).filter(({ def, tier }) => !have.has(`${def.code}:${tier}`));
+  const missingSkins = CARD_SKINS.filter(({ id, reward }) =>
+    reward && have.has(`${reward.code}:${reward.tier}`) && !ownedSkins.some(({ skinId }) => skinId === id));
+  if (!missing.length && !missingSkins.length) return [];
+  const created = await prisma.$transaction(async tx => {
+    if (!await lockActiveAchievementSeason(tx, common.seasonId)) return [];
+    if (missingSkins.length) {
+      await tx.cardSkinUnlock.createMany({ data: missingSkins.map(({ id }) => ({ userId, skinId: id })), skipDuplicates: true });
     }
-  }
+    const unlocked: UnlockedAchievement[] = [];
+    for (const { def, tier } of missing) {
+      const row = await awardAchievement(tx, common.seasonId, userId, def, tier, TIER_POINTS[tier]);
+      if (row) unlocked.push(row);
+    }
+    return unlocked;
+  });
   await notifyTelegram(userId, created);
   return created;
 }
@@ -484,7 +536,7 @@ export async function checkAchievementsThrottled(userId: string) {
 /** Ачивки, которые ученик ещё не видел (для окна с конфетти) */
 export async function getUnseenAchievements(userId: string) {
   const rows = await prisma.userAchievement.findMany({
-    where: { userId, seenAt: null },
+    where: { userId, seenAt: null, season: { isActive: true } },
     orderBy: { unlockedAt: "asc" },
   });
   return rows.map(toUnlocked).filter((x): x is UnlockedAchievement => x !== null);
@@ -492,7 +544,7 @@ export async function getUnseenAchievements(userId: string) {
 
 export async function markAchievementsSeen(userId: string) {
   await prisma.userAchievement.updateMany({
-    where: { userId, seenAt: null },
+    where: { userId, seenAt: null, season: { isActive: true } },
     data: { seenAt: new Date() },
   });
 }
@@ -528,11 +580,12 @@ export type AchievementView = {
 
 export async function getAchievementOverview(
   userId: string,
-  { withStats = true, revealSecrets = true }: { withStats?: boolean; revealSecrets?: boolean } = {}
+  { withStats = true, revealSecrets = true, season }: { withStats?: boolean; revealSecrets?: boolean; season?: AchievementSeason | null } = {}
 ) {
+  const active = season === undefined ? await getAchievementSeason() : season;
   const [rows, stats] = await Promise.all([
-    prisma.userAchievement.findMany({ where: { userId } }),
-    withStats ? computeAchievementStats(userId) : Promise.resolve(null),
+    active ? prisma.userAchievement.findMany({ where: { userId, seasonId: active.id } }) : Promise.resolve([]),
+    active && withStats ? loadShared(active).then(shared => computeAchievementStats(userId, shared)) : Promise.resolve(null),
   ]);
   const known = rows.filter((r) => achievementDef(r.code));
   const unlockedBy = new Map<string, { tier: number; at: Date }>();
@@ -583,7 +636,9 @@ export async function getAchievementOverview(
 /** Проверка для всех учеников (cron) */
 export async function checkAllAchievements() {
   if (!(await achievementsLive())) return 0;
-  const shared = await loadShared();
+  const season = await getAchievementSeason();
+  if (!season) return 0;
+  const shared = await loadShared(season);
   const students = await prisma.user.findMany({ where: { role: "STUDENT" }, select: { id: true } });
   let unlocked = 0;
   for (const s of students) {
@@ -609,22 +664,24 @@ export type RebuildRow = {
 };
 
 /**
- * Пересчитать ачивки всех учеников по всей истории.
+ * Пересчитать ачивки всех учеников в активном сезоне.
  * apply=false — только отчёт (ничего не меняется).
  * apply=true — удалить все старые ачивки и их очки, выдать заново, прислать одно сводное сообщение в TG
  * и включить автоматическую выдачу. awardPoints — начислять ли очки за то, что открылось при пересборке.
  */
 export async function rebuildAchievements({ apply, awardPoints }: { apply: boolean; awardPoints: boolean }) {
-  const shared = await loadShared();
+  const season = await getAchievementSeason();
+  if (!season) return [];
+  const shared = await loadShared(season);
   const students = await prisma.user.findMany({
     where: { role: "STUDENT" },
     select: { id: true, firstName: true, lastName: true, username: true },
   });
   const oldLogs = await prisma.pointLog.findMany({
-    where: { sourceType: "ACHIEVEMENT" },
+    where: { sourceType: "ACHIEVEMENT", seasonId: season.id },
     select: { id: true, userId: true, delta: true },
   });
-  const oldRows = await prisma.userAchievement.groupBy({ by: ["userId"], _count: { _all: true } });
+  const oldRows = await prisma.userAchievement.groupBy({ by: ["userId"], where: { seasonId: season.id }, _count: { _all: true } });
   const oldCountBy = new Map(oldRows.map((r) => [r.userId, r._count._all]));
   const oldPointsBy = new Map<string, number>();
   for (const l of oldLogs) oldPointsBy.set(l.userId, (oldPointsBy.get(l.userId) ?? 0) + l.delta);
@@ -652,33 +709,22 @@ export async function rebuildAchievements({ apply, awardPoints }: { apply: boole
 
   if (!apply) return report;
 
-  // 1. Снять старые очки за ачивки (и откатить totalPoints)
-  for (const [userId, sum] of oldPointsBy) {
-    if (!sum) continue;
-    await prisma.playerProfile.updateMany({ where: { userId }, data: { totalPoints: { decrement: sum } } });
-  }
-  await prisma.pointLog.deleteMany({ where: { sourceType: "ACHIEVEMENT" } });
-  // 2. Удалить все старые ачивки
-  await prisma.userAchievement.deleteMany({});
-
-  // 3. Выдать заново + одно сводное сообщение
   for (const row of report) {
-    const created: UnlockedAchievement[] = [];
-    for (const u of row.unlocked) {
-      const def = achievementDef(u.code)!;
-      const pts = awardPoints ? u.points : 0;
-      const rec = await prisma.userAchievement.create({
-        data: { userId: row.userId, code: u.code, tier: u.tier, pointsAwarded: pts },
-      });
-      if (pts > 0) {
-        await addPoints(row.userId, pts, `Ачивка: «${def.title}» (${def.secret ? "секретная" : TIER_LABELS[u.tier]})`, {
-          type: "ACHIEVEMENT",
-          id: `${u.code}:${u.tier}`,
-        });
+    const created = await prisma.$transaction(async tx => {
+      if (!await lockActiveAchievementSeason(tx, season.id)) return [];
+      const scope = { userId: row.userId, seasonId: season.id };
+      const logs = await tx.pointLog.aggregate({ where: { ...scope, sourceType: "ACHIEVEMENT" }, _sum: { delta: true } });
+      if (logs._sum.delta) await tx.playerProfile.updateMany({ where: { userId: row.userId },
+        data: { totalPoints: { decrement: logs._sum.delta } } });
+      await tx.pointLog.deleteMany({ where: { ...scope, sourceType: "ACHIEVEMENT" } });
+      await tx.userAchievement.deleteMany({ where: scope });
+      const result: UnlockedAchievement[] = [];
+      for (const u of row.unlocked) {
+        const record = await awardAchievement(tx, season.id, row.userId, achievementDef(u.code)!, u.tier, awardPoints ? u.points : 0);
+        if (record) result.push(record);
       }
-      const x = toUnlocked(rec);
-      if (x) created.push(x);
-    }
+      return result;
+    });
     await notifyTelegram(row.userId, created, true);
   }
 

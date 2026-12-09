@@ -28,8 +28,8 @@ export interface TopPlayer {
 
 /* Один рендер на все ширины: телефон — компактный подиум, ≥720px — крупный. */
 const SIZE = {
-  first: "w-[118px] min-[400px]:w-[132px] min-[720px]:w-[250px] aspect-[25/32]",
-  other: "w-[98px] min-[400px]:w-[110px] min-[720px]:w-[212px] aspect-[53/70]",
+  first: "w-[clamp(84px,28vw,132px)] min-[640px]:w-[var(--podium-first,clamp(150px,27vw,242px))] aspect-[25/32]",
+  other: "w-[clamp(70px,23vw,110px)] min-[640px]:w-[var(--podium-other,clamp(124px,22vw,202px))] aspect-[53/70]",
 };
 
 const MEDAL = {
@@ -74,10 +74,10 @@ function Numeral({ rank, first }: { rank: number; first: boolean }) {
     <span
       aria-label={`Место ${rank}`}
       className={cn(
-        "pointer-events-none select-none font-display font-bold leading-none tracking-[-0.04em] [text-shadow:0_2px_12px_rgba(0,0,0,0.45)]",
+        "pointer-events-none select-none font-sans font-semibold leading-none [text-shadow:0_2px_8px_rgba(0,0,0,0.45)]",
         first
-          ? "text-[44px] min-[400px]:text-[50px] min-[720px]:text-[88px]"
-          : "text-[34px] min-[400px]:text-[40px] min-[720px]:text-[68px]"
+          ? "text-[33px] min-[400px]:text-[40px] min-[720px]:text-[66px]"
+          : "text-[27px] min-[400px]:text-[32px] min-[720px]:text-[52px]"
       )}
       style={{ color: medalOf(rank).numeral }}
     >
@@ -107,18 +107,18 @@ function TopPlayerBack({ player, rank, name }: { player: TopPlayer; rank: number
         style={{ background: "linear-gradient(180deg, rgba(8,18,20,0.88) 0%, rgba(8,18,20,0.98) 100%)" }}
       >
         <p
-          className="text-center text-[9px] font-bold uppercase tracking-[0.1em] min-[720px]:text-[12px]"
+          className="text-center text-[9px] font-semibold min-[720px]:text-[12px]"
           style={{ color: medalOf(rank).numeral }}
         >
           Место {rank}
         </p>
-        <p className="mt-0.5 line-clamp-2 break-words text-center font-display text-[10px] font-bold uppercase leading-tight min-[720px]:mt-1 min-[720px]:text-[15px]">
+        <p className="mt-0.5 line-clamp-2 break-words text-center font-sans text-[11px] font-semibold leading-tight min-[720px]:mt-1 min-[720px]:text-[16px]">
           {name}
         </p>
         <dl className="mt-auto space-y-0.5 min-[720px]:space-y-2">
           {rows.map(([label, value]) => (
             <div key={label} className="flex items-baseline justify-between gap-1">
-              <dt className="text-[9px] uppercase tracking-[0.06em] text-white/70 min-[720px]:text-[12px]">{label}</dt>
+              <dt className="text-[9px] text-white/75 min-[720px]:text-[12px]">{label}</dt>
               <dd className="font-mono-num text-[12px] font-bold min-[720px]:text-[18px]">{value}</dd>
             </div>
           ))}
@@ -133,25 +133,16 @@ function TopPlayerBack({ player, rank, name }: { player: TopPlayer; rank: number
   );
 }
 
-function SeasonLeaderLabel() {
-  return (
-    <p
-      className="mb-1.5 text-center text-[10px] font-bold uppercase tracking-[0.1em] min-[720px]:mb-2.5 min-[720px]:text-[12px]"
-      style={{ color: "var(--gold-ink)" }}
-    >
-      Лидер сезона
-    </p>
-  );
-}
-
 export function TopPlayerCard({
   player,
   rank,
   viewer,
+  href,
 }: {
   player: TopPlayer | null | undefined;
   rank: 1 | 2 | 3 | number;
   viewer?: { id: string; role: string } | null;
+  href?: string;
 }) {
   const first = rank === 1;
   const size = first ? SIZE.first : SIZE.other;
@@ -160,7 +151,6 @@ export function TopPlayerCard({
   if (!player) {
     return (
       <div>
-        {first && <SeasonLeaderLabel />}
         <div className={cn("relative mx-auto", size)} style={{ filter: medal.shadow }}>
           <Frame rank={rank}>
             <div className="flex h-full flex-col bg-[var(--surface)] px-2 pb-[18%] pt-1 min-[720px]:px-4 min-[720px]:pt-2">
@@ -176,11 +166,11 @@ export function TopPlayerCard({
   }
 
   const name = shortDisplayName(player);
+  const profileHref = href ?? playerProfilePath(player.id, viewer);
   const canSeePower = viewer?.role === "ADMIN" || viewer?.id === player.id;
 
   return (
     <div>
-    {first && <SeasonLeaderLabel />}
     {/* Нажатие на карточку открывает профиль; кнопка ↻ в углу переворачивает её */}
     <div className={cn("relative mx-auto", size)} style={{ filter: medal.shadow }}>
       <TiltCard
@@ -189,12 +179,12 @@ export function TopPlayerCard({
         flipButton
         flipLabel={`Перевернуть карточку: ${name}`}
         back={
-          <Link href={playerProfilePath(player.id, viewer)} className={cn("press relative block", size)}>
+          <Link href={profileHref} className={cn("press relative block", size)}>
             <TopPlayerBack player={player} rank={rank} name={name} />
           </Link>
         }
       >
-        <Link href={playerProfilePath(player.id, viewer)} className={cn("press relative block", size)}>
+        <Link href={profileHref} className={cn("press relative block", size)}>
           <Frame rank={rank}>
             {/* Задний слой: фото чуть больше карточки, чтобы при сдвиге не показывался край */}
             <div className="tilt-layer absolute -inset-2 bg-[var(--control)]" style={depth(0.3)}>
@@ -240,16 +230,7 @@ export function TopPlayerCard({
               {/* Средний слой: имя и очки */}
               <div className="tilt-layer mt-auto min-w-0 text-center" style={depth(0.65)}>
                 <ViewTransition name={`player-name-${player.id}`} share="morph">
-                  {/* Длинные имена не обрезаются «МАКСИ…»: шрифт меньше и перенос на 2 строки */}
-                  <p
-                    className={cn(
-                      "line-clamp-2 break-words font-bold uppercase leading-tight text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.45)]",
-                      // Длинное имя на телефоне — более узким шрифтом и строчными, чтобы «Максимилиан» влезал целиком
-                      name.length > 9
-                        ? "font-sans text-[11px] tracking-[-0.01em] normal-case min-[400px]:text-[12px] min-[720px]:tracking-normal min-[720px]:font-display min-[720px]:text-[15px] min-[720px]:uppercase"
-                        : "font-display text-[11px] min-[400px]:text-[12px] min-[720px]:text-[16px]"
-                    )}
-                  >
+                  <p className="line-clamp-2 font-sans text-[12px] font-semibold leading-tight text-white [overflow-wrap:anywhere] [text-shadow:0_1px_8px_rgba(0,0,0,0.45)] min-[720px]:text-[17px]">
                     {name}
                   </p>
                 </ViewTransition>

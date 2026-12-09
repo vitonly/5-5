@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "preview:local": "node scripts/local-preview.cjs",
     "build": "prisma generate && next build --webpack",
     "start": "next start",
     "lint": "eslint",

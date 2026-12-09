@@ -1,0 +1,4 @@
+{
+  "framework": null,
+  "functions": { "api/connect.js": { "maxDuration": 90 } }
+}

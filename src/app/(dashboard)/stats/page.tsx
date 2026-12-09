@@ -37,13 +37,15 @@ export default async function StatsPage({
 
   const seasonId = selected?.id ?? null;
   const leaderboard = await getSeasonLeaderboard(seasonId);
-  const isArchive = selected ? !selected.isActive || selected.status === "CLOSED" : false;
-  const closedSeasons = seasons.filter((s) => s.status === "CLOSED" || !s.isActive);
+  const isArchive = selected ? !selected.isActive : false;
+  const closedSeasons = seasons.filter((s) => !s.isActive);
 
   const myIndex = leaderboard.findIndex((e) => e.userId === user.id);
   const me = myIndex >= 0 ? leaderboard[myIndex] : null;
   const above = myIndex > 0 ? leaderboard[myIndex - 1] : null;
-  const seasonLabel = selected ? `${SEASON_LABELS[selected.name]} ${selected.year}` : "За всё время";
+  const seasonLabel = selected
+    ? `${SEASON_LABELS[selected.name]} ${selected.year}${selected.name === "WINTER" ? `/${String(selected.year + 1).slice(-2)}` : ""}`
+    : "За всё время";
 
   return (
     <div>
@@ -52,6 +54,9 @@ export default async function StatsPage({
         title="Статистика"
         description="Таблица очков по сезонам. Топ-3 в конце сезона получают призы."
       />
+      {selected?.finalizedAt && <Link href={`/hall?season=${selected.id}`} className="mb-4 inline-block text-sm underline">
+        Зал славы этого сезона
+      </Link>}
 
       {seasons.length > 1 && (
         <nav aria-label="Сезоны" className="no-scrollbar -mx-4 mb-6 flex gap-1.5 overflow-x-auto px-4 min-[720px]:mx-0 min-[720px]:flex-wrap min-[720px]:px-0">
@@ -101,9 +106,10 @@ export default async function StatsPage({
         </div>
         <p className="text-[13px] text-[var(--text-3)]">
           {selected
-            ? isArchive
+            ? selected.finalizedAt
               ? "Очки закрытого сезона зафиксированы. Текущий счётчик обнуляется при закрытии."
-              : "Очки текущего сезона. «За всё время» — сумма по всем сезонам."
+              : isArchive ? "Очки по сохранённому журналу прошлых сезонов."
+                : "Очки текущего сезона. «За всё время» — сумма по всем сезонам."
             : "Сезонов пока нет — показаны накопленные очки."}
         </p>
         <PointsLeaderboard
@@ -131,7 +137,7 @@ export default async function StatsPage({
                   {SEASON_LABELS[s.name]} {s.year}
                 </span>
                 <span className="flex items-center gap-1 text-[var(--text-3)]">
-                  {s.closedAt ? `закрыт ${formatShortDate(s.closedAt)}` : "закрыт"}
+                  {s.finalizedAt || s.closedAt ? `закрыт ${formatShortDate(s.finalizedAt ?? s.closedAt!)}` : "закрыт"}
                   <ChevronRight className="h-4 w-4" aria-hidden />
                 </span>
               </Link>

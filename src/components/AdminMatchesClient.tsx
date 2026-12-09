@@ -26,6 +26,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CollapsibleCard } from "@/components/ui/collapsible-card";
 import { ReplayUploads, type ReplaySummary } from "@/components/match/ReplayUploads";
+import { DotaLobbyStatus, type LobbyStatus } from "@/components/match/DotaLobbyStatus";
 import { PositionBadge } from "@/components/RoleIcon";
 import { Segmented } from "@/components/ui/segmented";
 import { seriesScoreByGame1Roster } from "@/lib/match-score";
@@ -93,6 +94,7 @@ type RsvpWithUser = MatchRsvp & { user: User };
 type Session = MatchSession & {
   games: MatchGame[];
   replays?: ReplaySummary[];
+  lobbyJobs?: LobbyStatus[];
   rsvps?: RsvpWithUser[];
   mvpVotes?: MvpVoteRow[];
   predictions?: PredictionRow[];
@@ -108,6 +110,7 @@ export function AdminMatchesClient({
   students,
   coachId,
   activeSeries = null,
+  steamLobbyEnabled = false,
 }: {
   sessions: Session[];
   students: Student[];
@@ -115,6 +118,7 @@ export function AdminMatchesClient({
   coachId: string;
   /** Идущий мини-сезон («Игры по сертификатам») — тогда при создании 5v5 есть выбор, какой он */
   activeSeries?: ActiveSeries | null;
+  steamLobbyEnabled?: boolean;
 }) {
   const [createMode, setCreateMode] = useState<"open" | "manual">("open");
   // Какой 5v5 создаём: обычный или игру мини-сезона
@@ -390,16 +394,7 @@ export function AdminMatchesClient({
   async function completeSession(sessionId: string, opts?: { cancelWithoutGames?: boolean }) {
     const session = sessions.find((s) => s.id === sessionId);
     const hasGames = (session?.games.length ?? 0) > 0;
-    const willSendMvp = hasGames && !opts?.cancelWithoutGames;
-    if (
-      !(await confirmAction(
-        willSendMvp
-          ? "Завершить сессию? Голосование MVP откроется, игрокам уйдёт опрос в Telegram."
-          : "Завершить сессию без игр? Опрос MVP не отправится."
-      ))
-    ) {
-      return;
-    }
+    if (!(await confirmAction(hasGames && !opts?.cancelWithoutGames ? "Завершить сессию?" : "Завершить сессию без игр?"))) return;
     const res = await fetch("/api/matches", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -410,16 +405,7 @@ export function AdminMatchesClient({
       toast.error(typeof data.error === "string" ? data.error : "Не удалось завершить");
       return;
     }
-    if (data.mvpError) {
-      toast.error(`Сессия завершена, но MVP в TG не ушёл: ${data.mvpError}`);
-    } else if (data.mvp) {
-      toast.success(
-        `Сессия завершена. MVP в TG: отправлено ${data.mvp.sent ?? 0}/${data.mvp.total ?? "?"}` +
-          (data.mvp.skippedNoTg ? `, без TG: ${data.mvp.skippedNoTg}` : "") +
-          (data.mvp.skippedVoted ? `, уже голосовали: ${data.mvp.skippedVoted}` : "") +
-          (data.mvp.failed ? `, ошибки: ${data.mvp.failed}` : "")
-      );
-    }
+    toast.success("Сессия завершена");
     router.refresh();
   }
 
@@ -444,18 +430,31 @@ export function AdminMatchesClient({
     router.refresh();
   }
 
-  async function startSession(sessionId: string) {
-    const res = await fetch("/api/matches", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sessionId, action: "startSession" }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      toast.error(typeof data.error === "string" ? data.error : "Не удалось стартовать");
-      return;
+  const pendingLobbies = initial.some(session => session.lobbyJobs?.some(job => ["QUEUED", "OPEN", "RUNNING", "DEMO_PENDING"].includes(job.status)));
+  useEffect(() => {
+    if (!pendingLobbies) return;
+    const timer = window.setInterval(() => router.refresh(), 10_000);
+    return () => window.clearInterval(timer);
+  }, [pendingLobbies, router]);
+
+  async function startSession(sessionId: string, options: { manual?: boolean; gameNumber?: number } = {}) {
+    setSaving(true);
+    try {
+      const res = await fetch("/api/matches", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId, action: options.gameNumber ? "queueDotaLobby" : "startSession", ...options }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(typeof data.error === "string" ? data.error : "Не удалось стартовать");
+        return;
+      }
+      if (data.lobby) toast.success("Лобби поставлено в очередь Steam-бота");
+      router.refresh();
+    } finally {
+      setSaving(false);
     }
-    router.refresh();
   }
 
   async function openPredictions(sessionId: string) {
@@ -552,25 +551,6 @@ export function AdminMatchesClient({
     } finally {
       setSaving(false);
     }
-  }
-
-  async function sendMvpInvites(sessionId: string) {
-    const res = await fetch("/api/matches/mvp", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sessionId, action: "sendInvites" }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      toast.error(data.error || "Ошибка");
-      return;
-    }
-    toast.success(
-      `MVP в TG: отправлено ${data.sent ?? 0}/${data.total ?? "?"}` +
-        (data.skippedNoTg ? `, без TG: ${data.skippedNoTg}` : "") +
-        (data.skippedVoted ? `, уже голосовали: ${data.skippedVoted}` : "") +
-        (data.failed ? `, ошибки: ${data.failed}` : "")
-    );
   }
 
   /** singleGame — за день одна игра: утверждаем только 1-й состав */
@@ -1404,9 +1384,11 @@ export function AdminMatchesClient({
                 <div className="space-y-2">
                   {!hasGame2 && intensityControl()}
                   <div className="flex flex-wrap items-center gap-2">
-                    <Button onClick={() => startSession(session.id)}>
+                    <Button disabled={saving} onClick={() => startSession(session.id)}>
                       Старт сессии (все за ПК)
                     </Button>
+                    {steamLobbyEnabled && <Button variant="outline" disabled={saving}
+                      onClick={() => startSession(session.id, { manual: true })}>Старт без Steam-бота</Button>}
                     {session.seriesId ? null : session.predictionsOpen ? (
                       <Badge variant="success" className="self-center h-11 px-3.5 text-[13px]">
                         Прогнозы открыты · закроются при старте
@@ -1569,12 +1551,25 @@ export function AdminMatchesClient({
 
               {session.status === "IN_PROGRESS" && !isEditing && (
                 <div className="space-y-3">
-                  <p className="text-sm font-medium text-[var(--text)]">
-                    Записать результат — игра {nextGameNumber}
-                    {recordingGame2 ? " (состав №2)" : " (состав №1)"}
-                  </p>
+                  {steamLobbyEnabled && nextGameNumber === 2 &&
+                    hasGame2 && session.lineupsGame2Confirmed &&
+                    !session.lobbyJobs?.some(job => job.gameNumber === 1 && ["QUEUED", "OPEN", "RUNNING", "DEMO_PENDING"].includes(job.status)) &&
+                    !session.lobbyJobs?.some(job => job.gameNumber === 2) && (
+                      <Button variant="secondary" disabled={saving}
+                        onClick={() => startSession(session.id, { gameNumber: 2 })}>Вторая игра — все за ПК</Button>
+                    )}
+                  {steamLobbyEnabled && session.lobbyJobs?.some(job => job.gameNumber === nextGameNumber && job.status === "ERROR" && !job.dotaMatchId) && (
+                    <Button variant="outline" disabled={saving}
+                      onClick={() => startSession(session.id, { gameNumber: nextGameNumber })}>Повторить создание лобби</Button>
+                  )}
+                  {!!session.lobbyJobs?.length && <DotaLobbyStatus jobs={session.lobbyJobs} />}
                   {!hasGame2 && intensityControl()}
-                  <div className="flex flex-wrap gap-2">
+                  <details open={!session.lobbyJobs?.some(job => job.gameNumber === nextGameNumber &&
+                    ["QUEUED", "OPEN", "RUNNING", "DEMO_PENDING"].includes(job.status)) || undefined}>
+                    <summary className="cursor-pointer text-sm font-medium text-[var(--text)]">
+                      Записать результат вручную — карта {nextGameNumber}{recordingGame2 ? " (состав №2)" : " (состав №1)"}
+                    </summary>
+                    <div className="mt-2 flex flex-wrap gap-2">
                     <Button
                       className="h-auto min-h-[46px] max-w-full whitespace-normal py-2 text-left min-[720px]:min-h-11"
                       onClick={() =>
@@ -1608,103 +1603,13 @@ export function AdminMatchesClient({
                     <Button variant="outline" onClick={() => completeSession(session.id)}>
                       Завершить сессию
                     </Button>
-                  </div>
+                    </div>
+                  </details>
                 </div>
               )}
 
-              {(session.status === "COMPLETED" ||
-                session.mvpResolved ||
-                (session.mvpVotes && session.mvpVotes.length > 0)) &&
-                !isEditing && (
-                  <div className="space-y-2 rounded-[var(--radius-control)] border border-[var(--border)] bg-[var(--control)] p-3 text-sm">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-medium text-[var(--text)]">
-                        MVP дня{" "}
-                        {session.mvpResolved
-                          ? session.mvpWinnerId
-                            ? `(закрыто, победитель: ${displayName(
-                                studentMap[session.mvpWinnerId] ?? {
-                                  firstName: "?",
-                                }
-                              )})`
-                            : "(закрыто, ничья)"
-                          : session.status === "COMPLETED"
-                            ? "(голосование)"
-                            : "(откроется после «Завершить сессию»)"}
-                      </p>
-                      {!session.mvpResolved && session.status === "COMPLETED" && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => sendMvpInvites(session.id)}
-                        >
-                          MVP: опрос в TG ещё раз
-                        </Button>
-                      )}
-                    </div>
-                    <p className="text-xs text-[var(--text-3)]">
-                      Ученикам: топ-3 по голосам + кто проголосовал. Здесь ещё — кто за
-                      кого.
-                    </p>
-                    {(session.mvpVotes?.length ?? 0) === 0 ? (
-                      <p className="text-xs text-[var(--text-3)]">Пока нет голосов.</p>
-                    ) : (
-                      <>
-                        <div className="text-xs text-[var(--text-2)]">
-                          <p className="font-medium text-[var(--text)]">Топ-3</p>
-                          {(() => {
-                            const counts = new Map<string, number>();
-                            for (const v of session.mvpVotes!) {
-                              counts.set(
-                                v.nomineeId,
-                                (counts.get(v.nomineeId) ?? 0) + 1
-                              );
-                            }
-                            const medals = ["🥇", "🥈", "🥉"];
-                            return [...counts.entries()]
-                              .sort((a, b) => b[1] - a[1])
-                              .slice(0, 3)
-                              .map(([id, n], i) => (
-                                <p key={id}>
-                                  {medals[i]}{" "}
-                                  {displayName(
-                                    studentMap[id] ?? { firstName: "?" }
-                                  )}{" "}
-                                  — <b>{n}</b>
-                                </p>
-                              ));
-                          })()}
-                        </div>
-                        <ul className="space-y-1 text-xs text-[var(--text-2)]">
-                          {session.mvpVotes!.map((v) => (
-                            <li key={v.id}>
-                              {displayName(v.voter)} → {displayName(v.nominee)}
-                            </li>
-                          ))}
-                        </ul>
-                      </>
-                    )}
-                    {(() => {
-                      const voted = new Set(
-                        (session.mvpVotes ?? []).map((v) => v.voterId)
-                      );
-                      const all = [...radiantIds, ...direIds];
-                      const pending = all.filter((id) => !voted.has(id));
-                      if (!pending.length || session.mvpResolved) return null;
-                      return (
-                        <p className="text-xs text-[var(--text-3)]">
-                          Ещё не голосовали:{" "}
-                          {pending
-                            .map((id) =>
-                              displayName(studentMap[id] ?? { firstName: id })
-                            )
-                            .join(", ")}
-                        </p>
-                      );
-                    })()}
-                  </div>
-                )}
-
+              {session.status === "COMPLETED" && !!session.lobbyJobs?.length && <DotaLobbyStatus jobs={session.lobbyJobs} />}
+              {session.mvpWinnerId && <p className="text-sm">MVP дня по голосованию: {displayName(studentMap[session.mvpWinnerId] ?? { firstName: "?" })}</p>}
               {session.games.length > 0 && (
                 <div className="space-y-2 text-sm text-[var(--text-3)]">
                   <p>

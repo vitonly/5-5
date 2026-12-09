@@ -1,12 +1,11 @@
 import Link from "next/link";
-import { Star } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { Avatar } from "@/components/home/Avatar";
 import { formatShortDate } from "@/lib/format";
 import { cn, displayName } from "@/lib/utils";
 
 type Person = { id: string; firstName: string; lastName?: string | null; username?: string | null; photoUrl?: string | null };
 
-/** «Итоги последнего 5v5»: счёт, команды и MVP дня. Ведёт на страницу 5×5. */
 export function LastMatchCard({
   date,
   radiantName,
@@ -16,126 +15,81 @@ export function LastMatchCard({
   mvp,
   mvpTeamWon,
   mvpTied,
+  cards,
   sessionId,
   correctPredictors,
+  href,
 }: {
   date: Date;
   radiantName: string;
   direName: string;
   radiantWins: number;
   direWins: number;
-  /** null — MVP ещё не определён, показываем ★ */
   mvp: Person | null;
+  cards?: { game: number; player: Person }[];
   mvpTeamWon: boolean | null;
-  /** Ничья за 1-е место по голосам — два (или больше) лидера */
   mvpTied?: Person[];
-  /** Для ссылки сразу на «Итоги дня» этого матча */
   sessionId?: string;
-  /** Кто угадал все игры дня */
   correctPredictors?: Person[];
+  href?: string;
 }) {
-  const tied = !mvp && mvpTied && mvpTied.length >= 2 ? mvpTied.slice(0, 2) : null;
+  const votedMvp = mvp ? displayName(mvp) : mvpTied?.map(displayName).join(", ");
 
   return (
     <Link
-      href={sessionId ? `/match?open=${sessionId}#m-${sessionId}` : "/match"}
-      className="hover-lift mx-auto block max-w-[720px] overflow-hidden rounded-[var(--radius-card)] border border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-card)]"
+      href={href ?? (sessionId ? `/match?open=${sessionId}#m-${sessionId}` : "/match")}
+      className="group block overflow-hidden rounded-[var(--radius-card)] border border-border bg-surface shadow-card transition-colors hover:border-[var(--points-border)]"
     >
-      <div className="flex items-center justify-between gap-3 px-4 pt-4 min-[720px]:px-5">
-        <p className="eyebrow">Итоги 5v5 · {formatShortDate(date)}</p>
-        <span className="text-[13px] font-medium text-[var(--points)]">Итоги дня →</span>
-      </div>
+      <div className="border-b border-border bg-surface-muted px-4 py-3 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm">
+          <time dateTime={date.toISOString()} className="text-text-2">{formatShortDate(date)}</time>
+          <span className="inline-flex items-center gap-1.5 font-semibold text-points-ink group-hover:underline">
+            Итоги дня <ArrowUpRight size={15} aria-hidden="true" />
+          </span>
+        </div>
 
-      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-4 py-3 min-[720px]:px-5">
-        <p className="flex min-w-0 items-center gap-2">
-          <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--success)]" aria-hidden />
-          <span className={cn("truncate text-[14px] font-semibold", radiantWins > direWins ? "text-[var(--text)]" : "text-[var(--text-2)]")}>
+        <div className="my-4 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2.5 sm:my-6 sm:gap-5">
+          <p className={cn("border-l-2 border-success pl-2 text-sm font-semibold [overflow-wrap:anywhere] sm:pl-3 sm:text-base", radiantWins < direWins && "text-text-2")}>
             {radiantName}
-          </span>
-        </p>
-        <p className="font-display text-[24px] font-bold leading-none tracking-tight min-[720px]:text-[28px]">
-          {radiantWins}
-          <span className="mx-1 text-[var(--text-3)]">:</span>
-          {direWins}
-        </p>
-        <p className="flex min-w-0 flex-row-reverse items-center gap-2 text-right">
-          <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--danger)]" aria-hidden />
-          <span className={cn("truncate text-[14px] font-semibold", direWins > radiantWins ? "text-[var(--text)]" : "text-[var(--text-2)]")}>
+          </p>
+          <p className="whitespace-nowrap font-mono text-[clamp(1.75rem,5vw,3.25rem)] font-semibold leading-none">
+            {radiantWins}<span className="px-1 text-text-3 sm:px-2">:</span>{direWins}
+          </p>
+          <p className={cn("border-r-2 border-danger pr-2 text-right text-sm font-semibold [overflow-wrap:anywhere] sm:pr-3 sm:text-base", direWins < radiantWins && "text-text-2")}>
             {direName}
-          </span>
-        </p>
-      </div>
-
-      <div className="mx-4 mb-4 flex items-center gap-3 rounded-[var(--radius-control)] border border-[var(--warning-border)] bg-[var(--warning-bg)] p-2.5 min-[720px]:mx-5">
-        {mvp ? (
-          <>
-            <span className="relative shrink-0 rounded-full ring-2 ring-[var(--gold-light)]">
-              <Avatar photoUrl={mvp.photoUrl} firstName={mvp.firstName} lastName={mvp.lastName} size={44} className="ring-0" />
-              <span className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--gold)] ring-2 ring-[var(--warning-bg)]">
-                <Star className="h-3 w-3 fill-white text-white" aria-hidden />
-              </span>
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-[11px] font-bold uppercase tracking-[0.08em] text-[var(--warning-ink)]">MVP дня</span>
-              <span className="block truncate font-display text-[16px] font-bold leading-tight text-[var(--text)]">
-                {displayName(mvp)}
-              </span>
-              {mvpTeamWon && <span className="block text-[12px] text-[var(--text-2)]">Команда победила</span>}
-            </span>
-          </>
-        ) : tied ? (
-          <div className="flex w-full min-w-0 items-center gap-2">
-            <span className="relative shrink-0 rounded-full ring-2 ring-[var(--gold-light)]">
-              <Avatar
-                photoUrl={tied[0].photoUrl}
-                firstName={tied[0].firstName}
-                lastName={tied[0].lastName}
-                size={40}
-                className="ring-0"
-              />
-            </span>
-            <span className="min-w-0 flex-1 text-center">
-              <span className="block text-[11px] font-bold uppercase tracking-[0.08em] text-[var(--warning-ink)]">MVP дня</span>
-              <span className="block truncate font-display text-[14px] font-bold leading-tight text-[var(--text)] min-[720px]:text-[15px]">
-                {displayName(tied[0])}
-                <span className="mx-1 font-sans font-semibold text-[var(--text-3)]">&</span>
-                {displayName(tied[1])}
-              </span>
-              <span className="block text-[12px] text-[var(--text-2)]">очень сильные пацаны))</span>
-            </span>
-            <span className="relative shrink-0 rounded-full ring-2 ring-[var(--gold-light)]">
-              <Avatar
-                photoUrl={tied[1].photoUrl}
-                firstName={tied[1].firstName}
-                lastName={tied[1].lastName}
-                size={40}
-                className="ring-0"
-              />
-            </span>
-          </div>
-        ) : (
-          <>
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--gold)]/20 ring-2 ring-[var(--gold-light)]">
-              <Star className="h-6 w-6 fill-[var(--gold)] text-[var(--gold)]" aria-hidden />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-[11px] font-bold uppercase tracking-[0.08em] text-[var(--warning-ink)]">MVP дня</span>
-              <span className="block font-display text-[16px] font-bold leading-tight text-[var(--text-2)]">
-                Скоро определится
-              </span>
-            </span>
-          </>
-        )}
-      </div>
-
-      {correctPredictors && correctPredictors.length > 0 && (
-        <div className="mx-4 mb-4 rounded-[var(--radius-control)] bg-[var(--surface-muted)] px-3 py-2 min-[720px]:mx-5">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-3)]">Угадали все игры</p>
-          <p className="mt-0.5 truncate text-[13px] font-medium text-[var(--success-ink)]">
-            {correctPredictors.map((p) => displayName(p)).join(", ")}
           </p>
         </div>
-      )}
+      </div>
+
+      <dl className="divide-y divide-border-soft px-4 sm:px-6">
+        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] items-center gap-2 py-3">
+          <dt className="text-sm text-text-2">MVP по голосам</dt>
+          <dd className="flex items-center justify-end gap-2 text-right text-sm">
+            {(mvp ? [mvp] : mvpTied ?? []).map(player => <Avatar key={player.id} photoUrl={player.photoUrl} firstName={player.firstName} lastName={player.lastName} size={28} />)}
+            <span className={cn("min-w-0 [overflow-wrap:anywhere]", votedMvp ? "font-semibold" : "text-text-2")}>
+              {votedMvp || "Пока не объявлен"}
+              {mvpTeamWon && <span className="block text-xs font-normal text-text-2">Команда победила</span>}
+            </span>
+          </dd>
+        </div>
+
+        {cards?.map(({ game, player }) => (
+          <div key={game} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] items-center gap-2 py-3 text-sm">
+            <dt className="text-text-2">MVP карты {game} по статистике</dt>
+            <dd className="flex items-center justify-end gap-2 text-right font-semibold [overflow-wrap:anywhere]">
+              <Avatar photoUrl={player.photoUrl} firstName={player.firstName} lastName={player.lastName} size={36} />
+              {displayName(player)}
+            </dd>
+          </div>
+        ))}
+
+        {correctPredictors && correctPredictors.length > 0 && (
+          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] items-center gap-2 py-3 text-sm">
+            <dt className="text-text-2">Угадали все игры</dt>
+            <dd className="text-right [overflow-wrap:anywhere]">{correctPredictors.map(displayName).join(", ")}</dd>
+          </div>
+        )}
+      </dl>
     </Link>
   );
 }

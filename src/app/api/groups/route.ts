@@ -4,6 +4,7 @@ import { requireAdmin } from "@/lib/session";
 import { displayName } from "@/lib/utils";
 import { cleanSlots, sortSlots } from "@/lib/schedule";
 import { handleAuth } from "@/lib/api-auth";
+import { addGroupMembersToOpenVote } from "@/lib/season-participants";
 
 /**
  * Группы учеников. Всё — только для тренера.
@@ -46,8 +47,7 @@ function toJson(g: GroupRow) {
 }
 
 async function getHandler() {
-  const denied = await admin();
-  if (denied) return denied;
+  const coach = await requireAdmin();
 
   const [groups, students] = await Promise.all([
     prisma.studentGroup.findMany({
@@ -62,6 +62,7 @@ async function getHandler() {
   ]);
 
   return NextResponse.json({
+    coach: { id: coach.id, name: `${displayName(coach)} (вы)`, hasTelegram: false },
     groups: groups.map(toJson),
     students: students.map((s) => ({
       id: s.id,
@@ -109,9 +110,8 @@ async function patchHandler(request: NextRequest) {
     if (!Array.isArray(body.memberIds)) {
       return NextResponse.json({ error: "Неверный список учеников" }, { status: 400 });
     }
-    // В группу можно добавить только учеников (не тренеров и не выдуманные id)
     const students = await prisma.user.findMany({
-      where: { role: "STUDENT", id: { in: body.memberIds.map(String) } },
+      where: { role: { in: ["STUDENT", "ADMIN"] }, id: { in: body.memberIds.map(String) } },
       select: { id: true },
     });
     data.members = { set: students.map((s) => ({ id: s.id })) };
@@ -126,11 +126,19 @@ async function patchHandler(request: NextRequest) {
         await tx.groupScheduleSlot.createMany({ data: schedule.map((s) => ({ ...s, groupId: id })) });
       }
     }
-    return tx.studentGroup.update({
+    const group = await tx.studentGroup.update({
       where: { id },
       data,
       include: { members: { select: { id: true } }, schedule: true },
     });
+    if (data.members) {
+      const season = await tx.ratingSeason.findFirst({
+        where: { votingGroupId: id, isActive: true, status: "OPEN", finalizedAt: null },
+        select: { id: true },
+      });
+      if (season) await addGroupMembersToOpenVote(tx, season.id);
+    }
+    return group;
   });
   return NextResponse.json({ group: toJson(updated) });
 }

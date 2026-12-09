@@ -49,11 +49,13 @@ function You() {
 export function PointsLeaderboard({
   entries,
   viewer,
+  preview = false,
   showLifetime = false,
   seasonColumnLabel = "Очки",
 }: {
   entries: LeaderboardEntry[];
   viewer?: { id: string; role: string } | null;
+  preview?: boolean;
   showLifetime?: boolean;
   seasonColumnLabel?: string;
 }) {
@@ -105,6 +107,7 @@ export function PointsLeaderboard({
                     username: entry.username,
                     photoUrl: entry.photoUrl,
                   }}
+                  href={preview ? `/preview?view=profile&id=${entry.userId}` : undefined}
                   viewer={viewer}
                   avatar={30}
                 />

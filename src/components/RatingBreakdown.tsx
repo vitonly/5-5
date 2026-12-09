@@ -10,6 +10,7 @@ import {
 } from "@/lib/rating";
 import { rankLabel, MEDAL_BASE_RATING, RANK_MEDALS, VIBE_LABELS } from "@/lib/labels";
 import { PowerPill } from "@/components/StatPills";
+import { SKILL_ASPECTS, type AspectScores } from "@/lib/rating-aspects";
 
 interface ReceivedRating {
   rater: {
@@ -21,6 +22,7 @@ interface ReceivedRating {
   score?: number;
   mechanics?: number;
   macro?: number;
+  aspects?: AspectScores | null;
 }
 
 interface ReceivedVibe {
@@ -169,11 +171,13 @@ export function RatingBreakdown({
                 {received.map((r, i) => (
                   <div
                     key={i}
-                    className="flex items-center justify-between rounded-[var(--radius-control)] bg-[var(--control)] px-3 py-2"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] bg-[var(--control)] px-3 py-2"
                   >
                     <PlayerLink user={r.rater} viewer={viewer} avatar={24} />
                     <span className="font-mono-num text-xs text-[var(--text-3)]">
-                      {typeof r.score === "number"
+                      {r.aspects
+                        ? SKILL_ASPECTS.map(({ id, label }) => `${label} ${r.aspects?.[id] ?? "—"}`).join(" · ")
+                        : typeof r.score === "number"
                         ? `оценка ${r.score}/100`
                         : `мех ${r.mechanics ?? "—"} · макро ${r.macro ?? "—"}`}
                     </span>

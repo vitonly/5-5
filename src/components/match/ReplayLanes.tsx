@@ -20,6 +20,7 @@ import {
 import type { LineupSlot } from "@/lib/match-lineup";
 
 export type ReplayView = {
+  mvp?: import("@/lib/replay").ReplayData["mvp"];
   gameNumber: number;
   durationSec: number;
   radiantWin: boolean | null;

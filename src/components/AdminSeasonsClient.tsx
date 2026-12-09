@@ -1,6 +1,7 @@
 "use client";
 
 import { toast } from "@/components/ui/toast";
+import Link from "next/link";
 import { confirmAction } from "@/components/ui/confirm";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -15,8 +16,11 @@ import { SEASON_LABELS, VIBE_LABELS } from "@/lib/labels";
 import { formatDate, toAppDateTimeLocal } from "@/lib/utils";
 import { formatPoints } from "@/lib/points";
 import { PlayerLink } from "@/components/PlayerLink";
+import { AspectVotingClient } from "@/components/AspectVotingClient";
 import { SendToDialog } from "@/components/RecipientPicker";
 import { parseParticipantIds } from "@/lib/season-participant-ids";
+import { parseAspectScores, SKILL_ASPECTS, type AspectScores } from "@/lib/rating-aspects";
+import { lateVoteDeadlines, mainVoteOpen, openVoteTargets } from "@/lib/season-vote-window";
 import type {
   RatingSeason,
   User,
@@ -27,18 +31,19 @@ import type {
   VibeValue,
 } from "@prisma/client";
 
-type Season = RatingSeason & {
+type Season = Omit<RatingSeason, "finalSnapshot"> & {
   peerRatings: (PeerRating & { rater: User; target: User })[];
   vibeVotes?: (VibeVote & { voter: User; target: User })[];
   pointLogs?: PointLog[];
 };
-type Student = User & { profile: PlayerProfile | null };
+type Student = User & { profile: PlayerProfile | null; studentGroups: { id: string }[] };
 
 type VoteRow = {
   target: Student;
   mechanics?: number;
   macro?: number;
   score?: number;
+  aspects: AspectScores | null;
   vibe?: VibeValue;
   complete: boolean;
 };
@@ -48,6 +53,7 @@ type ReceivedRow = {
   mechanics?: number;
   macro?: number;
   score?: number;
+  aspects: AspectScores | null;
   vibe?: VibeValue;
   complete: boolean;
 };
@@ -57,13 +63,25 @@ type DetailTab = "given" | "received";
 export function AdminSeasonsClient({
   seasons,
   students,
+  groups,
+  adminId,
 }: {
   seasons: Season[];
   students: Student[];
+  groups: { id: string; name: string }[];
+  adminId: string;
 }) {
   const router = useRouter();
   const [name, setName] = useState<"AUTUMN" | "WINTER" | "SPRING">("AUTUMN");
   const [year, setYear] = useState(new Date().getFullYear());
+  const [groupId, setGroupId] = useState("");
+  const [votingGroupId, setVotingGroupId] = useState("");
+  const [linkingGroup, setLinkingGroup] = useState(false);
+  const [latePlayerId, setLatePlayerId] = useState("");
+  const [lateBusy, setLateBusy] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [noticePhoto, setNoticePhoto] = useState<File>();
+  const [recapCaption, setRecapCaption] = useState("");
   const [closesAt, setClosesAt] = useState("");
   const [votingClosesAt, setVotingClosesAt] = useState("");
   const [deadlineInputs, setDeadlineInputs] = useState<
@@ -81,6 +99,7 @@ export function AdminSeasonsClient({
   /** Участники голосования сезона: выбранные ученики (пустой список — все) и тренер */
   function playersOf(season: Season): Student[] {
     const only = new Set(parseParticipantIds(season.participantIds));
+    if (season.skillVotingVersion === 2) return students.filter(s => only.has(s.id));
     if (!only.size) return students;
     return students.filter((s) => s.role === "ADMIN" || only.has(s.id));
   }
@@ -108,19 +127,34 @@ export function AdminSeasonsClient({
   }
 
   async function handleCreateSeason() {
-    await fetch("/api/ratings", {
+    if (starting) return;
+    setStarting(true);
+    try {
+    const response = await fetch("/api/ratings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         name,
         year,
+        groupId,
         votingClosesAt: votingClosesAt || undefined,
         closesAt: closesAt || undefined,
       }),
     });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      toast.error(error.error || "Не удалось начать сезон");
+      return;
+    }
+    const data = await response.json();
+    if (data.notices) toast.success(`Сезон открыт. Telegram: отправлено ${data.notices.sent}, пропущено ${data.notices.skipped}.`);
+    else toast.error("Сезон открыт. Рассылку можно повторить из карточки сезона.");
     setClosesAt("");
     setVotingClosesAt("");
     router.refresh();
+    } finally {
+      setStarting(false);
+    }
   }
 
   async function seasonAction(
@@ -132,21 +166,43 @@ export function AdminSeasonsClient({
       | "open"
       | "continue"
       | "activate"
+      | "linkVotingGroup"
       | "setDeadlines"
       | "delete",
-    deadlines?: { votingClosesAt?: string; closesAt?: string }
+    options?: { votingClosesAt?: string; closesAt?: string; groupId?: string }
   ) {
-    await fetch("/api/ratings", {
+    const response = await fetch("/api/ratings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         seasonId,
         action,
-        votingClosesAt: deadlines?.votingClosesAt,
-        closesAt: deadlines?.closesAt,
+        ...options,
       }),
     });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      toast.error(error.error || "Не удалось изменить сезон");
+      return;
+    }
     router.refresh();
+  }
+
+  async function confirmSeasonClose(seasonId: string) {
+    const response = await fetch("/api/ratings", { method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "previewClose", seasonId }) });
+    const preview = await response.json().catch(() => ({}));
+    if (!response.ok || preview.inProgress) {
+      toast.error(preview.error || "Сначала заверши текущий игровой день");
+      return;
+    }
+    const leaders = (preview.standings as { firstName: string; lastName?: string; totalPoints: number }[]).slice(0, 5)
+      .map((row, i) => `${i + 1}. ${[row.firstName, row.lastName].filter(Boolean).join(" ")} · ${formatPoints(row.totalPoints)}`);
+    const pending = (preview.pendingCards as number[]).length
+      ? `\n\nНа последнем игровом дне ещё есть неначисленные MVP: карты ${preview.pendingCards.join(", ")}. Лучше сначала проверить их в админке матчей.` : "";
+    if (await confirmAction(`Зафиксировать итоги сезона? Текущие очки и надбавки к силе сбросятся.\n\n${leaders.join("\n")}${pending}`)) {
+      await seasonAction(seasonId, "close");
+    }
   }
 
   function deadlinesFor(season: Season) {
@@ -192,6 +248,7 @@ export function AdminSeasonsClient({
           mechanics: skill?.mechanics,
           macro: skill?.macro,
           score: skill?.score,
+          aspects: parseAspectScores(skill?.aspectScores),
           vibe: vibe?.value,
           complete,
         };
@@ -200,7 +257,10 @@ export function AdminSeasonsClient({
 
   function votesReceived(season: Season, targetId: string): ReceivedRow[] {
     const vibes = season.vibeVotes ?? [];
-    return playersOf(season)
+    const voters = season.skillVotingVersion === 2
+      ? students.filter(student => student.role === "ADMIN" || playersOf(season).some(player => player.id === student.id))
+      : playersOf(season);
+    return voters
       .filter((s) => s.id !== targetId)
       .map((from) => {
         const skill = season.peerRatings.find(
@@ -212,6 +272,7 @@ export function AdminSeasonsClient({
           mechanics: skill?.mechanics,
           macro: skill?.macro,
           score: skill?.score,
+          aspects: parseAspectScores(skill?.aspectScores),
           vibe: vibe?.value,
           complete: Boolean(skill && vibe),
         };
@@ -223,7 +284,9 @@ export function AdminSeasonsClient({
   }
 
   function incompleteVoters(season: Season) {
-    return playersOf(season).filter((s) => votesFrom(season, s.id).some((v) => !v.complete));
+    const targets = new Set(openVoteTargets(season, playersOf(season).map(player => player.id)));
+    return playersOf(season).filter(s => s.role === "STUDENT" &&
+      votesFrom(season, s.id).some(v => targets.has(v.target.id) && !v.complete));
   }
 
   async function remindVote(opts: {
@@ -233,14 +296,14 @@ export function AdminSeasonsClient({
     testToAdmin?: boolean;
     /** Только выбранным ученикам (группа или отдельные); нет — всем */
     userIds?: string[];
+    recap?: boolean;
   }) {
     setReminding(true);
     try {
-      const res = await fetch("/api/ratings/remind-vote", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(opts),
-      });
+      const form = new FormData();
+      form.set("request", JSON.stringify({ ...opts, caption: opts.recap ? recapCaption : undefined }));
+      if (noticePhoto) form.set("photo", noticePhoto);
+      const res = await fetch("/api/ratings/remind-vote", { method: "POST", body: form });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         toast.error(typeof data.error === "string" ? data.error : "Не удалось отправить");
@@ -260,12 +323,39 @@ export function AdminSeasonsClient({
     }
   }
 
+  const active = seasons.find(season => season.isActive && season.skillVotingVersion === 2);
+  const outside = active ? students.filter(student => student.role === "STUDENT" && student.profile &&
+    !parseParticipantIds(active.participantIds).includes(student.id)) : [];
+  const groupNewcomers = outside.filter(student => student.studentGroups.some(group => group.id === active?.votingGroupId));
+  const lateVotes = Object.entries(lateVoteDeadlines(active?.lateVoteDeadlines));
+
+  async function updateLateVote(action: "addLateVoter" | "closeLateVote", targetId: string) {
+    if (!active || lateBusy) return;
+    setLateBusy(true);
+    try {
+      const response = await fetch("/api/ratings", { method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, seasonId: active.id, targetId }) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Не удалось обновить голосование");
+      if (action === "addLateVoter") {
+        setLatePlayerId("");
+        toast.success(result.notices ? `Голосование открыто. Telegram: отправлено ${result.notices.sent}, пропущено ${result.notices.skipped}.`
+          : "Голосование открыто");
+      } else toast.success("Голосование завершено");
+      router.refresh();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Не удалось обновить голосование");
+    } finally {
+      setLateBusy(false);
+    }
+  }
+
   return (
     <div className="space-y-4">
       <CollapsibleCard
         variant="create"
         title="Открыть новый сезон"
-        description="Новый сезон станет активным, предыдущие закроются, очки платформы обнулятся (история сохранится)."
+        description="Выберите группу. Её ученикам откроется голосование и придёт сообщение в Telegram."
         defaultOpen={!seasons.some((x) => x.isActive)}
       >
         <div className="flex flex-wrap items-end gap-4">
@@ -287,6 +377,13 @@ export function AdminSeasonsClient({
             <Label>Год</Label>
             <Input type="number" value={year} onChange={(e) => setYear(Number(e.target.value))} />
           </div>
+          <label className="flex flex-col gap-1 text-sm font-medium">Группа для голосования
+            <select className="h-11 rounded border border-[var(--border)] bg-[var(--surface)] px-3" value={groupId}
+              onChange={event => setGroupId(event.target.value)}>
+              <option value="">Выберите группу</option>
+              {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+            </select>
+          </label>
           <div>
             <Label>Дедлайн голосования</Label>
             <Input
@@ -294,19 +391,65 @@ export function AdminSeasonsClient({
               value={votingClosesAt}
               onChange={(e) => setVotingClosesAt(e.target.value)}
             />
-            <p className="mt-1 text-xs text-[var(--text-3)]">Только оценки, без сброса очков</p>
+            <p className="mt-1 text-xs text-[var(--text-3)]">По умолчанию голосование открывается на семь суток</p>
           </div>
           <div>
-            <Label>Дедлайн сезона (сброс очков)</Label>
+            <Label>Плановая дата конца сезона</Label>
             <Input
               type="datetime-local"
               value={closesAt}
               onChange={(e) => setClosesAt(e.target.value)}
             />
-            <p className="mt-1 text-xs text-[var(--text-3)]">Необязательно · полная смена сезона</p>
+            <p className="mt-1 text-xs text-[var(--text-3)]">Закрытие подтверждается вручную</p>
           </div>
-          <Button variant="admin" onClick={handleCreateSeason}>Открыть сезон</Button>
+          <Button variant="admin" disabled={!groupId || starting || seasons.some(season => season.isActive)} onClick={handleCreateSeason}>
+            {starting ? "Открываю сезон…" : "Начать новый сезон"}
+          </Button>
         </div>
+      </CollapsibleCard>
+
+      {active && (
+        <CollapsibleCard title="Новый игрок в сезоне" description="Голосование группы или личная оценка тренера">
+          <div className="mb-4 space-y-3">
+            <h3 className="font-semibold">Голосование группы</h3>
+            <p className="text-sm">Добавьте ученика в группу сезона на странице <Link href="/admin/groups" className="underline">«Группы»</Link>.
+              Затем выберите его здесь. Участники сезона получат как минимум семь дней, чтобы его оценить.</p>
+            {groupNewcomers.length > 0 && <div className="flex flex-wrap items-end gap-2">
+              <label className="flex flex-col gap-1 text-sm">Новый игрок
+                <select className="rounded border border-[var(--border)] bg-[var(--surface)] p-2" value={latePlayerId}
+                  onChange={event => setLatePlayerId(event.target.value)}>
+                  <option value="">Выберите ученика</option>
+                  {groupNewcomers.map(student => <option key={student.id} value={student.id}>{[student.firstName, student.lastName].filter(Boolean).join(" ")}</option>)}
+                </select>
+              </label>
+              <Button disabled={!latePlayerId || lateBusy} onClick={async () => {
+                if (await confirmAction("Игрок будет добавлен в голосование сезона. Участникам придёт напоминание в Telegram.",
+                  { title: "Открыть голосование за игрока?" })) await updateLateVote("addLateVoter", latePlayerId);
+              }}>Открыть голосование для группы</Button>
+            </div>}
+            {lateVotes.map(([id, deadline]) => <div key={id} className="flex flex-wrap items-center gap-2 text-sm">
+              <span>{students.find(student => student.id === id)?.firstName || "Игрок"} · до {formatDate(deadline)}</span>
+              {active.status !== "OPEN" && <Button size="sm" variant="outline" disabled={lateBusy} onClick={async () => {
+                if (await confirmAction("Сила игрока будет рассчитана по уже поданным оценкам.")) await updateLateVote("closeLateVote", id);
+              }}>Завершить оценку</Button>}
+            </div>)}
+          </div>
+          {outside.length > 0 && <AspectVotingClient key={active.id} individual seasonId={active.id} seasonLabel={`${SEASON_LABELS[active.name]} ${active.year}`}
+            students={outside.map(({ id, firstName, lastName, username, photoUrl, role }) => ({ id, firstName, lastName, username, photoUrl, role }))}
+            initial={Object.fromEntries(active.peerRatings.filter(row => row.raterId === adminId).flatMap(row => {
+              const aspects = parseAspectScores(row.aspectScores);
+              const vibe = active.vibeVotes?.find(vote => vote.voterId === adminId && vote.targetId === row.targetId)?.value;
+              return aspects ? [[row.targetId, { aspects, vibe }]] : [];
+            }))} />}
+        </CollapsibleCard>
+      )}
+
+      <CollapsibleCard title="Изображение для Telegram" description="Вложение для напоминания или итогов сезона">
+        <Label htmlFor="season-notice-photo">PNG или JPEG до 8 МБ</Label>
+        <Input id="season-notice-photo" type="file" accept="image/png,image/jpeg"
+          onChange={event => setNoticePhoto(event.target.files?.[0])} />
+        <Label htmlFor="season-recap-caption">Подпись к итогам (по желанию)</Label>
+        <Input id="season-recap-caption" value={recapCaption} maxLength={200} onChange={event => setRecapCaption(event.target.value)} />
       </CollapsibleCard>
 
       {seasons.map((season) => {
@@ -315,6 +458,7 @@ export function AdminSeasonsClient({
         const seasonTotal = Object.values(pointsMap).reduce((a, b) => a + b, 0);
         const incomplete = incompleteVoters(season);
         const players = playersOf(season);
+        const votingNow = mainVoteOpen(season) || openVoteTargets(season, players.map(player => player.id)).length > 0;
         const studentCount = students.filter((s) => s.role === "STUDENT").length;
         const chosen = parseParticipantIds(season.participantIds);
         const expectedPer = Math.max(players.length - 1, 0);
@@ -376,13 +520,15 @@ export function AdminSeasonsClient({
                 <span className="text-[var(--text-2)]">
                   Участники голосования:{" "}
                   <span className="font-medium text-[var(--text)]">
-                    {chosen.length ? `${chosen.length} из ${studentCount} учеников` : "все ученики"}
+                    {season.skillVotingVersion === 2 ? `${players.length} в списке` : chosen.length ? `${chosen.length} из ${studentCount} учеников` : "все ученики"}
                   </span>{" "}
-                  + тренер
+                  {season.skillVotingVersion === 2 ? "" : "+ тренер"}
                 </span>
-                <Button size="sm" variant="outline" onClick={() => setParticipantsSeasonId(season.id)}>
+                {season.skillVotingVersion === 2 && season.isActive && votingNow &&
+                  <Link href="/match/vote" className="underline">Выставить оценки тренера группе</Link>}
+                {season.skillVotingVersion === 1 && season.isActive && <Button size="sm" variant="outline" onClick={() => setParticipantsSeasonId(season.id)}>
                   Выбрать участников…
-                </Button>
+                </Button>}
                 <SendToDialog
                   open={participantsSeasonId === season.id}
                   title="Участники голосования"
@@ -397,7 +543,41 @@ export function AdminSeasonsClient({
                 />
               </div>
 
-              {season.status === "OPEN" && incomplete.length > 0 && (
+              {season.isActive && !season.finalizedAt && mainVoteOpen(season) && !season.votingGroupId &&
+                (season.skillVotingVersion === 2 || chosen.length > 0) && groups.length > 0 && (
+                <form className="flex flex-wrap items-end gap-2" onSubmit={async event => {
+                  event.preventDefault();
+                  if (linkingGroup || !votingGroupId) return;
+                  setLinkingGroup(true);
+                  try {
+                    await seasonAction(season.id, "linkVotingGroup", { groupId: votingGroupId });
+                  } finally {
+                    setLinkingGroup(false);
+                  }
+                }}>
+                  <label className="grid gap-1 text-sm">
+                    Группа голосования
+                    <select className="h-9 rounded border border-[var(--border)] bg-[var(--surface)] px-2"
+                      value={votingGroupId} onChange={event => setVotingGroupId(event.target.value)}>
+                      <option value="">Выберите группу</option>
+                      {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+                    </select>
+                  </label>
+                  <Button size="sm" type="submit" disabled={!votingGroupId || linkingGroup}>Привязать группу</Button>
+                </form>
+              )}
+
+              {season.finalizedAt && <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="outline" disabled={reminding}
+                  onClick={() => remindVote({ seasonId: season.id, recap: true, testToAdmin: true })}>Тест итогов в Telegram</Button>
+                <Button size="sm" variant="secondary" disabled={reminding} onClick={async () => {
+                  if (await confirmAction("Сообщение получат ученики с подключённым Telegram.", { title: "Разослать итоги сезона?" })) {
+                    await remindVote({ seasonId: season.id, recap: true });
+                  }
+                }}>Разослать итоги сезона</Button>
+              </div>}
+
+              {season.isActive && votingNow && incomplete.length > 0 && (
                 <div className="flex flex-wrap gap-2">
                   <Button
                     size="sm"
@@ -437,7 +617,7 @@ export function AdminSeasonsClient({
                 </div>
               )}
               <div className="flex flex-wrap gap-2">
-                <Button
+                {season.isActive && <Button
                   size="sm"
                   variant="secondary"
                   onClick={async () => {
@@ -459,14 +639,14 @@ export function AdminSeasonsClient({
                   }}
                 >
                   Пересчитать силу по голосам
-                </Button>
-                <Button
+                </Button>}
+                {season.isActive && <Button
                   size="sm"
                   variant="outline"
                   onClick={async () => {
                     if (
                       !(await confirmAction(
-                        "Сбросить все оценки силы/тильта и обнулить моды? Сила станет = только база ранга."
+                        "Сбросить надбавки к силе до базы ранга? Голоса сохранятся. Пересчёт силы снова учтёт текущие голоса."
                       ))
                     )
                       return;
@@ -485,7 +665,7 @@ export function AdminSeasonsClient({
                   }}
                 >
                   Сбросить силу (ранг только)
-                </Button>
+                </Button>}
               </div>
 
               <div className="divide-y divide-[var(--border-soft)] overflow-hidden rounded-[var(--radius-control)] border border-[var(--border)] bg-[var(--surface)]">
@@ -518,7 +698,7 @@ export function AdminSeasonsClient({
                             оценил {done}/{expectedPer}
                           </span>
                           <span className="ml-2 text-[var(--text-3)]">
-                            получил {receivedDone}/{expectedPer}
+                            получил {receivedDone}/{receivedRows.length}
                           </span>
                           <span className="ml-2 font-mono-num text-[var(--points)]">
                             {formatPoints(pts)} очк.
@@ -598,7 +778,7 @@ export function AdminSeasonsClient({
                                 setDetailTab((prev) => ({ ...prev, [dk]: "received" }))
                               }
                             >
-                              Кто оценил его ({receivedDone}/{expectedPer})
+                              Кто оценил его ({receivedDone}/{receivedRows.length})
                             </button>
                           </div>
 
@@ -612,7 +792,9 @@ export function AdminSeasonsClient({
                                   <PlayerLink user={row.target} className="inline" />
                                   {row.complete ? (
                                     <span className="text-[var(--text-2)]">
-                                      оценка {row.score ?? "—"}/100 · тильт{" "}
+                                      {row.aspects
+                                        ? SKILL_ASPECTS.map(({ id, label }) => `${label} ${row.aspects?.[id] ?? "—"}`).join(" · ")
+                                        : `оценка ${row.score ?? "—"}/100`} · тильт{" "}
                                       {row.vibe ? VIBE_LABELS[row.vibe] : "—"}
                                     </span>
                                   ) : (
@@ -641,7 +823,9 @@ export function AdminSeasonsClient({
                                   <PlayerLink user={row.from} className="inline" />
                                   {row.complete ? (
                                     <span className="text-[var(--text-2)]">
-                                      оценка {row.score ?? "—"}/100 · тильт{" "}
+                                      {row.aspects
+                                        ? SKILL_ASPECTS.map(({ id, label }) => `${label} ${row.aspects?.[id] ?? "—"}`).join(" · ")
+                                        : `оценка ${row.score ?? "—"}/100`} · тильт{" "}
                                       {row.vibe ? VIBE_LABELS[row.vibe] : "—"}
                                     </span>
                                   ) : row.mechanics != null ||
@@ -688,7 +872,7 @@ export function AdminSeasonsClient({
                         />
                       </div>
                       <div>
-                        <Label>Дедлайн сезона (сброс очков)</Label>
+                        <Label>Плановая дата конца сезона</Label>
                         <Input
                           type="datetime-local"
                           className="max-w-xs"
@@ -718,6 +902,7 @@ export function AdminSeasonsClient({
               </div>
 
               <div className="flex flex-wrap items-end gap-2 pt-2">
+                {season.finalizedAt ? <Link href={`/stats?season=${season.id}`} className="underline">Зафиксированные итоги сезона</Link> : <>
                 {!season.isActive && (
                   <Button variant="secondary" onClick={() => seasonAction(season.id, "activate")}>
                     Сделать активным (очки сюда)
@@ -738,20 +923,6 @@ export function AdminSeasonsClient({
                       }}
                     >
                       Закрыть голосование
-                    </Button>
-                    <Button
-                      variant="destructive"
-                      onClick={async () => {
-                        if (
-                          (await confirmAction(
-                            "Закрыть сезон полностью? Очки платформы у всех сбросятся до 0. История начислений сохранится. Голосование тоже закроется."
-                          ))
-                        ) {
-                          seasonAction(season.id, "close");
-                        }
-                      }}
-                    >
-                      Закрыть сезон (сброс очков)
                     </Button>
                   </>
                 ) : (
@@ -789,6 +960,9 @@ export function AdminSeasonsClient({
                     </Button>
                   </>
                 )}
+                {season.isActive && season.status !== "OPEN" && <Button variant="destructive" onClick={() => confirmSeasonClose(season.id)}>
+                  Завершить сезон
+                </Button>}
                 <Button
                   variant="destructive"
                   onClick={async () => {
@@ -804,6 +978,7 @@ export function AdminSeasonsClient({
                 >
                   Удалить сезон
                 </Button>
+                </>}
               </div>
           </SeasonShell>
         );

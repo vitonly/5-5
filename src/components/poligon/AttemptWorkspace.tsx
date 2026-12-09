@@ -224,7 +224,7 @@ export function AttemptWorkspace({
           type="file"
           multiple
           className="hidden"
-          accept=".xlsx,.xls,.csv,.ods,.docx,.doc,.pdf,.pptx,.ppt,.odt,.odp,.txt,.png,.jpg,.jpeg,.mp4,.mov,.webm"
+          accept=".xlsx,.xls,.csv,.ods,.docx,.doc,.pdf,.pptx,.ppt,.odt,.odp,.txt,.png,.jpg,.jpeg,.mp4,.avi,.mov,.webm"
           onChange={(e) => onPick(e.target.files)}
         />
         <Button variant="outline" onClick={() => inputRef.current?.click()} disabled={!!uploading || closed}>

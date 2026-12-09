@@ -1,6 +1,7 @@
 import { CardBack, CardFrame } from "@/components/CardFrame";
 import { cardSeed, generateCardDesign } from "@/lib/card-design";
 import type { DotaRole } from "@prisma/client";
+import { useId } from "react";
 
 interface PlayerCardProps {
   user: {
@@ -14,6 +15,7 @@ interface PlayerCardProps {
     rankTier?: number | null;
     seasonCoefficient: number;
     finalRating: number;
+    selectedCardSkin?: string;
     primaryRole?: DotaRole | null;
     secondaryRole?: DotaRole | null;
     wins: number;
@@ -29,7 +31,8 @@ export function PlayerCard({
   hideName,
 }: PlayerCardProps & { size?: number; hideName?: boolean }) {
   const seed = cardSeed(user);
-  const design = generateCardDesign(seed, profile.finalRating);
+  const design = generateCardDesign(seed, profile.finalRating, profile.selectedCardSkin);
+  design.id += useId().replace(/[^\w-]/g, "");
 
   return (
     <CardFrame
@@ -52,12 +55,13 @@ export function PlayerCardBack({
   footer,
   size,
 }: Pick<PlayerCardProps, "user"> & {
-  profile: Pick<PlayerCardProps["profile"], "finalRating">;
+  profile: Pick<PlayerCardProps["profile"], "finalRating" | "selectedCardSkin">;
   stats: { label: string; value: string }[];
   footer?: string | null;
   size?: number;
 }) {
-  const design = generateCardDesign(cardSeed(user), profile.finalRating);
+  const design = generateCardDesign(cardSeed(user), profile.finalRating, profile.selectedCardSkin);
+  design.id += useId().replace(/[^\w-]/g, "");
   const name = [user.firstName || user.username || "Игрок", user.lastName].filter(Boolean).join(" ");
 
   return <CardBack design={design} title={name} stats={stats} footer={footer} size={size} />;

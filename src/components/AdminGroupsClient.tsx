@@ -102,7 +102,7 @@ export function AdminGroupsClient() {
     api("GET")
       .then((d) => {
         setGroups(d.groups);
-        setStudents(d.students);
+        setStudents(d.coach ? [d.coach, ...d.students] : d.students);
       })
       .catch((e) => toast.error(e.message))
       .finally(() => setLoading(false));
@@ -215,7 +215,7 @@ export function AdminGroupsClient() {
           <CardContent className="space-y-5 p-4 sm:p-6">
             <ScheduleEditor slots={g.schedule ?? []} onChange={(next) => setSchedule(g.id, next)} />
             <div>
-            <p className="mb-3 text-xs text-[var(--text-3)]">Нажмите на ученика, чтобы добавить его в группу или убрать.</p>
+            <p className="mb-3 text-xs text-[var(--text-3)]">Нажмите на имя, чтобы добавить участника в группу или убрать.</p>
             <div className="flex flex-wrap gap-2">
               {students.map((s) => {
                 const on = g.memberIds.includes(s.id);

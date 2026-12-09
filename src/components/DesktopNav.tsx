@@ -21,16 +21,13 @@ function Badge({ n }: { n?: number }) {
 
 const itemClass = (active: boolean) =>
   cn(
-    "press relative inline-flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-[var(--radius-sm)] px-2.5 text-[13px] font-medium min-[1000px]:px-3.5 min-[1000px]:text-[14px] transition-[background-color,color,box-shadow] duration-[200ms]",
+    "press relative inline-flex h-10 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2.5 text-[13px] font-medium min-[1000px]:px-3.5 min-[1000px]:text-[14px] transition-colors duration-[160ms]",
     active
-      ? "bg-[var(--surface)] text-[var(--text)] shadow-[var(--shadow-xs)]"
-      : "text-[var(--text-2)] hover:text-[var(--text)]"
+      ? "bg-[var(--nav-accent-bg)] font-semibold text-[var(--nav-accent)]"
+      : "text-[var(--text-2)] hover:bg-control hover:text-text"
   );
 
-/**
- * Навигация на компьютере — в стиле сегментных переключателей сайта
- * (серая дорожка, активный пункт — белая «таблетка»). Второстепенные разделы — в «Ещё».
- */
+/** Основные разделы видны в шапке, остальные собраны в меню «Ещё». */
 export function DesktopNav({ primary, more }: { primary: NavItem[]; more: NavItem[] }) {
   const pathname = usePathname();
   const search = useSearchParams();
@@ -40,7 +37,7 @@ export function DesktopNav({ primary, more }: { primary: NavItem[]; more: NavIte
   const moreBadge = more.reduce((s, m) => s + (m.badge ?? 0), 0);
 
   return (
-    <nav aria-label="Разделы" className="flex items-center gap-0.5 rounded-[var(--radius-control)] bg-[var(--control)] p-1">
+    <nav aria-label="Разделы" className="flex items-center gap-0.5">
       {primary.map((item) => {
         const active = isActive(pathname, item.href);
         return (

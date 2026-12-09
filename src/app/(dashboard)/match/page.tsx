@@ -8,7 +8,6 @@ import { formatShortDate, formatShortDateTime } from "@/lib/format";
 import { PlayerLink } from "@/components/PlayerLink";
 import { MatchNav } from "@/components/MatchNav";
 import { MatchGameBoard, type MatchGameView } from "@/components/MatchGameBoard";
-import { MatchMvpClient } from "@/components/MatchMvpClient";
 import { heroInfo, type ReplayData } from "@/lib/replay";
 import { DotaImg } from "@/components/match/DotaImg";
 import { PredictionPanel } from "@/components/match/PredictionPanel";
@@ -230,6 +229,7 @@ function matchData(session: SessionWithGames, allUserMap: Record<string, UserRow
             radiantWin: rep.radiantWin,
             radiantScore: rep.radiantScore,
             direScore: rep.direScore,
+            mvp: repData?.mvp,
             players: repData?.players ?? [],
             draft: repData?.draft ?? [],
             source: repData?.source ?? "demo",
@@ -402,24 +402,6 @@ async function MatchCard({
         </p>
       )}
 
-      {(session.status === "COMPLETED" || session.mvpResolved) &&
-        (d.radiant.includes(viewer.id) || d.dire.includes(viewer.id)) && (
-          <div className="border-t border-[var(--border-soft)] px-4 py-4 min-[720px]:px-6">
-            <MatchMvpClient
-              sessionId={session.id}
-              nominees={[...d.radiant, ...d.dire]
-                .filter((id) => id !== viewer.id)
-                .map((id) => userMap[id])
-                .filter(Boolean)
-                .map((u) => ({
-                  id: u.id,
-                  firstName: u.firstName,
-                  lastName: u.lastName,
-                  username: u.username,
-                }))}
-            />
-          </div>
-        )}
     </article>
   );
 }

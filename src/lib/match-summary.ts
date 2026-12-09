@@ -2,7 +2,7 @@ import { cache } from "react";
 import { prisma } from "@/lib/db";
 import { getSeasonHall, nominationByCode, type HallRecord } from "@/lib/hall-of-fame";
 import { hasGame2Lineup } from "@/lib/match-predictions";
-import { formatK, type ReplayData, type ReplayPlayer } from "@/lib/replay";
+import { cardMvps, formatK, type ReplayData, type ReplayPlayer } from "@/lib/replay";
 
 /* «Итоги дня» завершённого матча 5v5 */
 
@@ -25,6 +25,7 @@ export type DayAward = {
 };
 
 export type DaySummary = {
+  cardMvps: ReturnType<typeof cardMvps>;
   mvp: { userId: string; votes: number; heroIds: number[]; points: number } | null;
   awards: DayAward[];
   hall: (HallRecord & { anti: boolean })[];
@@ -119,5 +120,5 @@ export async function getDaySummary(session: SessionForSummary): Promise<DaySumm
     predictions = { total: users.length, correctUserIds };
   }
 
-  return { mvp, awards: awards.slice(0, 4), hall, predictions, topPoints };
+  return { mvp, cardMvps: cardMvps(session.replays), awards: awards.slice(0, 4), hall, predictions, topPoints };
 }

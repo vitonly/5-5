@@ -60,3 +60,6 @@ workers/telegram-proxy/.wrangler/
 
 # парсер демок (сборка Maven)
 /parser/target/
+
+# Private Claude export and migration notes
+/claude-import/

@@ -191,10 +191,10 @@ body {
 }
 }
 
-/* Акцент навигации: бирюза у учеников, индиго в админке */
+/* Цвет навигации отдельно от бирюзовых очков */
 :root {
-  --nav-accent: var(--points-ink);
-  --nav-accent-bg: var(--points-bg);
+  --nav-accent: #254789;
+  --nav-accent-bg: #e8effb;
 }
 .admin-scope {
   --focus-ring: var(--admin);
@@ -266,6 +266,33 @@ h3,
 }
 
 /* Карточка-поверхность для блоков, собранных без <Card> */
+.profile-skin-foil {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  [data-profile-skin] .profile-skin-foil {
+    transform: translate(-55%, -12%);
+    transition: opacity var(--duration-ui) var(--ease-out), transform var(--duration-drawer) var(--ease-out);
+  }
+
+  [data-profile-skin="neon-streak"]:hover .profile-skin-foil {
+    opacity: 0.24;
+    transform: translate(31%, 16%);
+  }
+
+  [data-profile-skin="golden-mvp"]:hover .profile-skin-foil {
+    opacity: 0.19;
+    transform: translate(68%, 4%);
+  }
+
+  [data-profile-skin="academy"]:hover .profile-skin-foil {
+    opacity: 0.17;
+    transform: translate(14%, 42%);
+  }
+}
+
 .surface-card {
   background: var(--surface);
   border: 1px solid var(--border);

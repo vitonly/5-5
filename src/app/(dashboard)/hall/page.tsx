@@ -16,13 +16,13 @@ export const dynamic = "force-dynamic";
 
 const GROUPS: HallGroup[] = ["core", "support", "general", "anti"];
 
-export default async function HallOfFamePage({ searchParams }: { searchParams: Promise<{ scope?: string }> }) {
+export default async function HallOfFamePage({ searchParams }: { searchParams: Promise<{ scope?: string; season?: string }> }) {
   const user = await getSessionUser();
   if (!user) return null;
-  const { scope } = await searchParams;
+  const { scope, season: archiveId } = await searchParams;
   const allTime = scope === "all";
 
-  const seasonHall = allTime ? null : await getSeasonHall();
+  const seasonHall = allTime ? null : await getSeasonHall(archiveId);
   const records = allTime ? await computeHall() : seasonHall!.records;
   const season = seasonHall?.season
     ? await prisma.ratingSeason.findUnique({ where: { id: seasonHall.season.id }, select: { name: true, year: true } })

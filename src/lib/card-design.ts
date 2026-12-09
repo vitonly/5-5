@@ -1,8 +1,11 @@
+import { CARD_SKINS } from "@/lib/card-skins";
+
 export type CardTier = "legend" | "special" | "elite" | "gold" | "silver" | "bronze";
 export type CardPattern = "cosmos" | "wire" | "neon" | "gold" | "silver" | "bronze";
 
 export type CardDesign = {
   id: string;
+  skinId?: string;
   tier: CardTier;
   tierLabel: string;
   pattern: CardPattern;
@@ -121,7 +124,7 @@ const TIER_META: Record<
   },
 };
 
-export function generateCardDesign(seed: string, rating: number): CardDesign {
+export function generateCardDesign(seed: string, rating: number, skinId?: string): CardDesign {
   const h = hashSeed(seed);
   const tier = tierFromRating(rating);
   const meta = TIER_META[tier];
@@ -141,6 +144,8 @@ export function generateCardDesign(seed: string, rating: number): CardDesign {
     shine: meta.shine,
     patternOpacity: 0.55 + (h % 30) / 100,
     hueShift,
+    skinId,
+    ...CARD_SKINS.find((skin) => skin.id === skinId)?.palette,
   };
 }
 

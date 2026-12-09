@@ -56,6 +56,17 @@ export type DraftEntry = {
 };
 
 export type ReplayData = {
+  mvp?: {
+    awarded: boolean;
+    version: number;
+    winnerId: string | null;
+    ranking: import("./card-mvp").MvpRanking;
+    tiedUserIds?: string[];
+    coachChoice?: string | null;
+    revision?: string;
+    fileHash?: string;
+    issues?: string[];
+  };
   players: ReplayPlayer[];
   draft?: DraftEntry[];
   kills?: KillEvent[];
@@ -64,6 +75,14 @@ export type ReplayData = {
   /** Скриншоты итогов игры (пути в /public), если данные со скриншотов */
   screenshots?: string[];
 };
+
+export function cardMvps(replays: { gameNumber: number; data: unknown }[]) {
+  return replays.flatMap(replay => {
+    const result = (replay.data as ReplayData | null)?.mvp;
+    if (!result?.winnerId || !result.ranking?.length) return [];
+    return [{ game: replay.gameNumber, userId: result.winnerId, score: result.ranking[0].score }];
+  }).sort((a,b) => a.game - b.game);
+}
 
 type RawPlayer = Partial<Record<string, unknown>>;
 

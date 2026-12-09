@@ -13,7 +13,7 @@ import { hit, retryAfterSec } from "@/lib/rate-limit";
 const MAX_BYTES = 64 * 1024 * 1024;
 /** Видео (например, видеообзор для «Полигона») может весить больше — до 300 МБ */
 const MAX_VIDEO_BYTES = 300 * 1024 * 1024;
-const VIDEO_EXT = new Set(["mp4", "mov", "webm"]);
+const VIDEO_EXT = new Set(["mp4", "avi", "mov", "webm"]);
 
 /**
  * Лимит для учеников: не больше 30 файлов в час.
@@ -31,7 +31,7 @@ const ALLOWED_EXT = new Set([
   // картинки
   "png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "heif", "avif", "tif", "tiff",
   // видео
-  "mp4", "mov", "webm",
+  "mp4", "avi", "mov", "webm",
   // документы
   "pdf", "txt", "doc", "docx", "ppt", "pptx", "odt", "odp",
   // таблицы (задания «Полигона»: датасеты и аналитические отчёты)

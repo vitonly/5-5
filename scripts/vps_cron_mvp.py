@@ -20,6 +20,13 @@ import paramiko
 HOST = "201.34.159.109"
 SSH_KEY = Path(os.environ.get("VPS_SSH_KEY", str(Path.home() / ".ssh" / "id_ed25519_startdota")))
 RUNNER = "/usr/local/bin/startplus-automation.sh"
+PREPARE = "/usr/local/bin/startplus-weekly-prepare.sh"
+PREPARE_SH = """#!/bin/sh
+set -eu
+[ "$(TZ=Europe/Moscow date +%u%H)" = "100" ] || exit 0
+cd /var/www/startplus/app
+exec flock -n /run/startplus-weekly-prepare.lock node --env-file=.env --require tsx/cjs -e 'require("./src/lib/weekly-activity.ts").settleWeeklyActivity(new Date(), undefined, true).catch(e => { console.error(e); process.exitCode = 1 })'
+"""
 
 # Скрипт, который запускает cron. Секрет берётся из .env в момент запуска.
 RUNNER_SH = """#!/bin/sh
@@ -41,15 +48,16 @@ def main() -> None:
     sftp = c.open_sftp()
     with sftp.file(RUNNER, "w") as f:
         f.write(RUNNER_SH)
+    with sftp.file(PREPARE, "w") as f:
+        f.write(PREPARE_SH)
     sftp.close()
 
     # Старые строки с /api/cron/automation убираем (в них секрет был прямо в тексте),
     # остальные задачи crontab не трогаем
     cmd = (
-        f"chmod 700 {RUNNER} && "
-        "(crontab -l 2>/dev/null | grep -v '/api/cron/automation' | grep -v 'startplus-automation.sh'; "
-        f"echo '{CRON_LINE}') | crontab - && crontab -l && "
-        f"{RUNNER} && echo 'Проверочный запуск: OK'"
+        f"chmod 700 {RUNNER} {PREPARE} && "
+        "(crontab -l 2>/dev/null | grep -v '/api/cron/automation' | grep -v 'startplus-automation.sh' | grep -v 'startplus-weekly-prepare.sh'; "
+        f"echo '0 * * * * {PREPARE}'; echo '{CRON_LINE}') | crontab -"
     )
     _, o, e = c.exec_command(cmd, timeout=180)
     code = o.channel.recv_exit_status()

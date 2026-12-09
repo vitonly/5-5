@@ -40,7 +40,7 @@ export function predictionGames(s: SessionLike) {
 }
 
 export function predictionsAcceptingVotes(s: SessionLike) {
-  return s.predictionsOpen && s.status === "LINEUPS_CONFIRMED";
+  return !s.seriesId && s.predictionsOpen && s.status === "LINEUPS_CONFIRMED";
 }
 
 export function canOpenPredictions(s: SessionLike) {
@@ -90,17 +90,21 @@ export async function teamNamesForGame(s: SessionLike, gameNumber: number) {
 
 /** Сохранить прогноз (сайт и Telegram) */
 export async function castPrediction(opts: { sessionId: string; userId: string; gameNumber: number; pick: Side }) {
-  const session = await prisma.matchSession.findUnique({ where: { id: opts.sessionId } });
-  if (!session) throw new Error("Матч не найден");
-  if (!predictionsAcceptingVotes(session)) throw new Error("Прогнозы на этот матч закрыты");
-  if (!predictionGames(session).includes(opts.gameNumber)) throw new Error("Нет такой игры");
   if (opts.pick !== "RADIANT" && opts.pick !== "DIRE") throw new Error("Неверная команда");
   const user = await prisma.user.findUnique({ where: { id: opts.userId }, select: { role: true } });
   if (user?.role !== "STUDENT") throw new Error("Прогнозы делают ученики");
-  return prisma.matchPrediction.upsert({
-    where: { sessionId_userId_gameNumber: { sessionId: opts.sessionId, userId: opts.userId, gameNumber: opts.gameNumber } },
-    create: { sessionId: opts.sessionId, userId: opts.userId, gameNumber: opts.gameNumber, pick: opts.pick },
-    update: { pick: opts.pick },
+  return prisma.$transaction(async (tx) => {
+    // Starting the session updates this row. Serialize voting with that update.
+    await tx.$queryRaw`SELECT id FROM "MatchSession" WHERE id = ${opts.sessionId} FOR SHARE`;
+    const session = await tx.matchSession.findUnique({ where: { id: opts.sessionId } });
+    if (!session) throw new Error("Матч не найден");
+    if (!predictionsAcceptingVotes(session)) throw new Error("Прогнозы на этот матч закрыты");
+    if (!predictionGames(session).includes(opts.gameNumber)) throw new Error("Нет такой игры");
+    return tx.matchPrediction.upsert({
+      where: { sessionId_userId_gameNumber: { sessionId: opts.sessionId, userId: opts.userId, gameNumber: opts.gameNumber } },
+      create: { sessionId: opts.sessionId, userId: opts.userId, gameNumber: opts.gameNumber, pick: opts.pick },
+      update: { pick: opts.pick },
+    });
   });
 }
 
@@ -130,6 +134,7 @@ async function sendPrompt(chatId: string, s: SessionLike, gameNumber: number) {
 export async function openPredictions(sessionId: string) {
   const session = await prisma.matchSession.findUnique({ where: { id: sessionId } });
   if (!session) throw new Error("Матч не найден");
+  if (session.predictionsOpen) return { session, sent: 0 };
   if (!canOpenPredictions(session)) {
     throw new Error(
       session.seriesId
@@ -137,7 +142,13 @@ export async function openPredictions(sessionId: string) {
         : session.predictionsOpen ? "Прогнозы уже открыты" : "Сначала утвердите составы на все игры (до старта сессии)"
     );
   }
-  const updated = await prisma.matchSession.update({ where: { id: sessionId }, data: { predictionsOpen: true } });
+  const claimed = await prisma.matchSession.updateMany({
+    where: { id: sessionId, status: "LINEUPS_CONFIRMED", predictionsOpen: false, seriesId: null,
+      teamAssignmentsGame2: session.teamAssignmentsGame2, lineupsGame2Confirmed: session.lineupsGame2Confirmed },
+    data: { predictionsOpen: true },
+  });
+  if (!claimed.count) return { session: await prisma.matchSession.findUniqueOrThrow({ where: { id: sessionId } }), sent: 0 };
+  const updated = { ...session, predictionsOpen: true };
   const students = await prisma.user.findMany({
     where: { role: "STUDENT" },
     select: { telegramChatId: true, telegramId: true },
@@ -200,9 +211,9 @@ export async function handlePredictionCallback(opts: {
 /* ---------------- Итоги ---------------- */
 
 /** Сколько раз ученик угадал все игры дня (для ачивки) */
-export async function countCorrectPredictionDays(userId: string) {
+export async function countCorrectPredictionDays(userId: string, from?: Date) {
   const preds = await prisma.matchPrediction.findMany({
-    where: { userId, session: { status: "COMPLETED" } },
+    where: { userId, session: { status: "COMPLETED", ...(from ? { date: { gte: from } } : {}) } },
     select: {
       sessionId: true,
       gameNumber: true,

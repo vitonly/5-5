@@ -20,7 +20,7 @@ import { SHIELD_CLIP } from "@/lib/fx";
 import { DOTA_ROLE_LABELS, SEASON_LABELS, rankLabel } from "@/lib/labels";
 import { parseSecondaryRoles } from "@/lib/secondary-roles";
 import { cn, displayName } from "@/lib/utils";
-import { formatPoints, getActiveSeasonId, getSeasonLeaderboard } from "@/lib/points";
+import { formatPoints, getSeasonLeaderboard } from "@/lib/points";
 import { getVotingSeason } from "@/lib/seasons";
 import { seasonPlayerIds } from "@/lib/season-participants";
 import { ensureTelegramLinkToken, isTelegramLinked } from "@/lib/telegram-links";
@@ -29,13 +29,16 @@ import { getAchievementOverview } from "@/lib/achievements";
 import { getSeasonPlaceHistory } from "@/lib/rating-history";
 import { getWeeklyProgressSeries } from "@/lib/progress-opendota";
 import { AchievementsTab } from "@/components/achievements/AchievementsTab";
+import { CardSkinCollection } from "@/components/profile/CardSkinCollection";
+import { CARD_SKINS } from "@/lib/card-skins";
 import { AchievementBadge } from "@/components/achievements/AchievementBadge";
 import { HistoryChart } from "@/components/profile/HistoryChart";
 import { WeeklyGamesPanel } from "@/components/profile/WeeklyGamesPanel";
 import { HeroStatsEmpty, HeroStatsTab } from "@/components/profile/HeroStatsTab";
 import { getReplayStats } from "@/lib/replay-stats";
 import type { User, PlayerProfile } from "@prisma/client";
-import { withoutSecrets } from "@/lib/public-user";
+import { publicUserSelect, withoutSecrets } from "@/lib/public-user";
+import { parseAspectScores } from "@/lib/rating-aspects";
 
 
 type Viewer = (User & { profile: PlayerProfile | null }) | null;
@@ -69,22 +72,26 @@ export async function PlayerProfileView({
   });
   if (!user?.profile) notFound();
 
-  const seasonId = await getActiveSeasonId();
   const ratingSeason = await getVotingSeason();
+  const seasonId = ratingSeason?.id;
+  const seasonStart = ratingSeason ? ratingSeason.openedAt ?? ratingSeason.createdAt : null;
   const isOwn = viewer?.id === user.id;
+  const skinUnlocks = isOwn ? await prisma.cardSkinUnlock.findMany({
+    where: { userId },
+    select: { skinId: true },
+  }) : [];
   // В клиентские компоненты — только копия без пароля и токенов
   const clientViewer = viewer ? withoutSecrets(viewer) : null;
 
   const [logs, homeworkDone, leaderboard, matchParts, studentsCount, achievements, placeHistory, weeklyProgress, replayStats] = await Promise.all([
-    prisma.pointLog.findMany({
-      where: { userId: user.id },
+    seasonId ? prisma.pointLog.findMany({
+      where: { userId: user.id, seasonId },
       orderBy: { createdAt: "desc" },
-      take: 100,
-    }),
-    prisma.homeworkAssignment.count({
-      where: { studentId: user.id, status: "GRADED" },
-    }),
-    getSeasonLeaderboard(seasonId),
+    }) : Promise.resolve([]),
+    seasonStart ? prisma.homeworkAssignment.count({
+      where: { studentId: user.id, status: "GRADED", createdAt: { gte: seasonStart } },
+    }) : Promise.resolve(0),
+    seasonId ? getSeasonLeaderboard(seasonId) : Promise.resolve([]),
     prisma.matchParticipant.findMany({
       where: { userId: user.id },
       include: {
@@ -97,9 +104,9 @@ export async function PlayerProfileView({
       take: 80,
     }),
     prisma.user.count({ where: { role: "STUDENT" } }),
-    getAchievementOverview(userId, { revealSecrets: isOwn }),
+    getAchievementOverview(userId, { revealSecrets: isOwn, season: ratingSeason }),
     getSeasonPlaceHistory(userId),
-    user.role === "STUDENT" ? getWeeklyProgressSeries(userId, 8) : Promise.resolve([]),
+    user.role === "STUDENT" ? getWeeklyProgressSeries(userId) : Promise.resolve([]),
     getReplayStats(userId),
   ]);
 
@@ -135,18 +142,20 @@ export async function PlayerProfileView({
   );
   const matchHistory = buildMatchHistoryEntries(user.id, matchParts, historyPlayerMap);
   // Сколько оценок нужно поставить: все участники голосования, кроме себя
-  const votingPlayers = ratingSeason ? (await seasonPlayerIds(ratingSeason)).length : studentsCount;
-  const expectedVotes = Math.max(votingPlayers - 1, 0);
+  const votingIds = ratingSeason ? await seasonPlayerIds(ratingSeason) : [];
+  const expectedVotes = ratingSeason?.skillVotingVersion === 2
+    ? user.role === "ADMIN" || votingIds.includes(user.id) ? votingIds.filter(id => id !== user.id).length : 0
+    : Math.max((ratingSeason ? votingIds.length : studentsCount) - 1, 0);
 
   const [received, vibes, givenSkill, givenVibe] = ratingSeason
     ? await Promise.all([
         prisma.peerRating.findMany({
           where: { seasonId: ratingSeason.id, targetId: user.id },
-          include: { rater: true },
+          include: { rater: { select: publicUserSelect } },
         }),
         prisma.vibeVote.findMany({
           where: { seasonId: ratingSeason.id, targetId: user.id },
-          include: { voter: true },
+          include: { voter: { select: publicUserSelect } },
         }),
         prisma.peerRating.count({ where: { seasonId: ratingSeason.id, raterId: user.id } }),
         prisma.vibeVote.count({ where: { seasonId: ratingSeason.id, voterId: user.id } }),
@@ -154,6 +163,12 @@ export async function PlayerProfileView({
     : [[], [], 0, 0];
 
   const profile = user.profile;
+  const skinProgress = Object.fromEntries(CARD_SKINS.flatMap(({ id, reward }) => {
+    if (!reward) return [];
+    const item = achievements.items.find(({ code }) => code === reward.code);
+    const threshold = item?.tiers.find(({ tier }) => tier === reward.tier);
+    return item && threshold ? [[id, { value: item.value, need: threshold.need }]] : [];
+  }));
   const secondaryRoles = parseSecondaryRoles(profile.secondaryRoles, profile.secondaryRole);
   const isAdmin = viewer?.role === "ADMIN";
   const canSeePower = isOwn || isAdmin;
@@ -161,7 +176,7 @@ export async function PlayerProfileView({
   const hasPlaceChart = placeHistory.points.length >= 2;
   const placeIdx = leaderboard.findIndex((e) => e.userId === user.id);
   const place = placeIdx >= 0 ? placeIdx + 1 : null;
-  const seasonPoints = placeIdx >= 0 ? leaderboard[placeIdx].totalPoints : profile.totalPoints;
+  const seasonPoints = placeIdx >= 0 ? leaderboard[placeIdx].totalPoints : logs.reduce((sum, log) => sum + log.delta, 0);
   const matchesPlayed = profile.wins + profile.losses;
   const winrate = matchesPlayed > 0 ? Math.round((profile.wins / matchesPlayed) * 100) : null;
   const steamLink = profile.steamAccountId
@@ -219,8 +234,8 @@ export async function PlayerProfileView({
             </Link>
           )}
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <WeeklyPointsChart logs={logs} />
-            <SchoolPointsTile totalPoints={profile.totalPoints} logs={logs} />
+            <WeeklyPointsChart logs={logs} seasonStart={seasonStart} />
+            <SchoolPointsTile totalPoints={seasonPoints} logs={logs} />
           </div>
           {/* Место в сезоне + прогресс игр/реплеев по неделям (вместо бесполезного графика силы) */}
           <div
@@ -249,10 +264,11 @@ export async function PlayerProfileView({
               </div>
             )}
           </div>
-          {canSeePower && (
+          {canSeePower && !ratingSeason && <p className="text-sm text-[var(--text-3)]">Сила на новый сезон ещё не рассчитана. Сейчас показана база по медали.</p>}
+          {canSeePower && ratingSeason && (
             <RatingBreakdown
               profile={profile}
-              received={received}
+              received={received.map(row => ({ ...row, aspects: parseAspectScores(row.aspectScores) }))}
               vibes={vibes.map((v) => ({ voter: v.voter, value: v.value as VibeValue }))}
               viewer={clientViewer}
               seasonLabel={seasonLabel}
@@ -282,19 +298,34 @@ export async function PlayerProfileView({
       id: "achievements",
       label: `Ачивки${achievements.unlockedCount ? ` · ${achievements.unlockedCount}` : ""}`,
       content: (
-        <AchievementsTab
-          items={achievements.items}
-          unlockedCount={achievements.unlockedCount}
-          totalCount={achievements.totalCount}
-          points={achievements.points}
-          isOwn={isOwn}
-        />
+        <div className="space-y-4">
+          {isOwn && <CardSkinCollection
+            unlocked={skinUnlocks.map(({ skinId }) => skinId)}
+            selected={profile.selectedCardSkin}
+            progress={skinProgress}
+            card={{
+              user: { firstName: user.firstName, lastName: user.lastName, username: user.username, photoUrl: user.photoUrl },
+              profile: {
+                seasonCoefficient: profile.seasonCoefficient, finalRating: profile.finalRating,
+                wins: profile.wins, losses: profile.losses, totalPoints: profile.totalPoints,
+              },
+              size: 188,
+            }}
+          />}
+          <AchievementsTab
+            items={achievements.items}
+            unlockedCount={achievements.unlockedCount}
+            totalCount={achievements.totalCount}
+            points={achievements.points}
+            isOwn={isOwn}
+          />
+        </div>
       ),
     },
     {
       id: "points",
       label: "Очки",
-      content: <PointHistory logs={logs} title={isOwn ? "Моя история очков" : "История очков"} />,
+      content: <PointHistory logs={logs.slice(0, 100)} title="История очков сезона" />,
     },
   ];
   if (showProgress) {
@@ -362,7 +393,7 @@ export async function PlayerProfileView({
                 {isOwn ? (
                   <PointsGain
                     value={seasonPoints}
-                    storageKey={`startplus:season-points:${user.id}`}
+                    storageKey={`startplus:season-points:${seasonId ?? "none"}:${user.id}`}
                     className="font-mono-num text-[13px] font-semibold min-[720px]:text-[17px] min-[720px]:font-bold"
                   />
                 ) : (

@@ -10,6 +10,7 @@ import { UserMenu } from "@/components/UserMenu";
 import { HeaderQuickActions } from "@/components/HeaderQuickActions";
 
 const studentLinks = [
+  { href: "/", label: "Главная" },
   { href: "/homework", label: "Домашки" },
   { href: "/materials", label: "Материалы" },
   { href: "/lessons", label: "Архив" },
@@ -138,7 +139,7 @@ export async function Navbar() {
 
   const PRIMARY = isAdmin
     ? ["/admin", "/admin/students", "/admin/homework", "/admin/matches", "/admin/penalties"]
-    : ["/homework", "/materials", "/match", "/hall", "/stats"];
+    : ["/", "/homework", "/match", "/stats", "/materials"];
 
   const desktopItems = navLinks.map((link) => ({
     ...link,
@@ -163,7 +164,7 @@ export async function Navbar() {
 
   return (
     <>
-      <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--surface)]/85 backdrop-blur-md backdrop-saturate-150">
+      <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--surface)]">
         {impersonatorId && (
           <div className="flex items-center justify-center gap-3 bg-[var(--admin-bg)] px-4 py-2 text-sm text-[var(--admin-ink)]">
             <span className="truncate">Вы вошли как ученик: {displayName(user)}</span>

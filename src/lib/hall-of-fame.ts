@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import type { Prisma } from "@prisma/client";
 import { getCoachIds } from "@/lib/coach";
 import { addPoints, getActiveSeasonId, positionForMatchGame } from "@/lib/points";
 import { notifyChatId, sendTelegramMessage, absolutePublicUrl } from "@/lib/telegram";
@@ -92,8 +93,8 @@ export function formatHallValue(n: Nomination, v: number) {
 }
 
 /** Рекорды по демкам; seasonFrom — только игры с этой даты (сезон), иначе за всё время */
-export async function computeHall(opts: { from?: Date | null; to?: Date | null } = {}) {
-  const replays = await prisma.matchReplay.findMany({
+export async function computeHall(opts: { from?: Date | null; to?: Date | null } = {}, db: Prisma.TransactionClient = prisma) {
+  const replays = await db.matchReplay.findMany({
     // Игры мини-сезона («Игры по сертификатам») в зал славы не идут
     where: {
       session: {
@@ -154,7 +155,14 @@ async function activeSeason() {
   return prisma.ratingSeason.findUnique({ where: { id }, select: { id: true, openedAt: true, closedAt: true, createdAt: true } });
 }
 
-export async function getSeasonHall() {
+export async function getSeasonHall(archiveId?: string) {
+  if (archiveId) {
+    const archived = await prisma.ratingSeason.findFirst({
+      where: { id: archiveId, finalizedAt: { not: null } }, select: { id: true, finalSnapshot: true },
+    });
+    const records = (archived?.finalSnapshot as { hall?: (HallRecord | null)[] } | null)?.hall;
+    if (records) return { season: archived!, records };
+  }
   const season = await activeSeason();
   if (!season) return { season: null, records: NOMINATIONS.map(() => null) as (HallRecord | null)[] };
   return { season, records: await computeHall({ from: season.openedAt ?? season.createdAt }) };

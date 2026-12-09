@@ -48,6 +48,9 @@ export function DaySummaryView({
         <p className="truncate font-display text-[15px] font-semibold text-[var(--text-2)] min-[720px]:text-[17px]">{score.rightName}</p>
       </div>
 
+      {summary.cardMvps.map(m => (
+        <p key={m.game} className="font-semibold">MVP карты {m.game} · {name(m.userId)} · {m.score.toFixed(1)} / 100</p>
+      ))}
       <div className={cn("grid grid-cols-1 gap-4 [&>*]:min-w-0", summary.mvp && summary.awards.length > 0 && "lg:grid-cols-[320px_minmax(0,1fr)]")}>
         {/* MVP дня */}
         {summary.mvp && mvpUser && (
@@ -172,7 +175,7 @@ export function DaySummaryView({
         <p className="text-[12px] text-[var(--text-3)]">
           {viewer.role === "ADMIN"
             ? "Табло, драфт и статистика каждой игры — во вкладке «Игры»."
-            : "Когда определится MVP, бот пришлёт картинку итогов в Telegram. Табло и статистика — во вкладке «Игры»."}
+            : "Табло и статистика каждой карты — во вкладке «Игры»."}
         </p>
         {viewer.role === "ADMIN" && (
           <a

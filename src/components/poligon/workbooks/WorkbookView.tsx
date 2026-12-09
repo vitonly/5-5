@@ -9,7 +9,7 @@ import { A_WORKBOOK_PARTS, type Workbook } from "@/lib/poligon/a-practicum";
 import { APracticum } from "./APracticum";
 import { AFour } from "./AFour";
 import { BTrainer } from "./BTrainer";
-import { VTrainer } from "./VTrainer";
+import Link from "next/link";
 import { BPractice } from "./BPractice";
 
 export function WorkbookView({
@@ -34,6 +34,14 @@ export function WorkbookView({
   const parts = A_WORKBOOK_PARTS[id];
   if (parts) return <APracticum initial={initial} readOnly={readOnly} onChange={onChange} parts={parts} />;
   if (id.startsWith("v-"))
-    return <VTrainer id={id as "v-sim" | "v-cmd" | "v-where" | "v-docs"} initial={initial} readOnly={readOnly} onChange={onChange} />;
+    return <section className="surface-card p-4">
+      <p>Сохранённые ответы прежней версии.</p>
+      <dl className="my-3 space-y-2 break-words text-sm">
+        {Object.entries(initial).map(([key, value]) => <div key={key}>
+          <dt className="font-medium">{key}</dt><dd>{typeof value === "string" ? value : JSON.stringify(value)}</dd>
+        </div>)}
+      </dl>
+      <Link className="underline" href="/poligon/v?tab=test">Открыть новую самостоятельную практику</Link>
+    </section>;
   return <BTrainer id={id as "b-clean" | "b-calc" | "b-charts" | "b-pres"} initial={initial} readOnly={readOnly} onChange={onChange} />;
 }

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { getPoligonUser } from "@/lib/poligon/server";
+import { canReadVChecklists } from "@/lib/poligon/v-checklist-access";
 import {
   fmtMinutes,
   fmtPoints,
@@ -52,9 +53,10 @@ export default async function VariantPage({
   // Старое приложение 9 уже могло быть прикреплено: не заставляем загружать его повторно.
   const uploaded = assigned.length ? assigned : available;
   const championship = variant.kind === "championship";
+  const sourceFiles = variant.id === "v-tr-docs" && !canReadVChecklists(user) ? [] : variant.sourceFiles;
   // Файлы, которые тренер должен приложить сам, а ещё не приложил
   const missing =
-    variant.sourceFiles.filter((f) => !f.builtinUrl).length > 0 &&
+    sourceFiles.some((f) => !f.builtinUrl) &&
     uploaded.length === 0;
 
   return (
@@ -92,11 +94,11 @@ export default async function VariantPage({
         <Blocks blocks={variant.brief} />
       </section>
 
-      {(variant.sourceFiles.length > 0 || uploaded.length > 0) && (
-        <section className="surface-card mb-4 p-4 min-[720px]:p-6">
+      {(sourceFiles.length > 0 || uploaded.length > 0) && (
+        <section id="source-files" className="surface-card mb-4 p-4 min-[720px]:p-6">
           <h2 className="mb-3 text-[18px]">Исходные файлы</h2>
           <ul className="flex flex-col gap-2 text-[15px]">
-            {variant.sourceFiles
+            {sourceFiles
               .filter((f) => f.builtinUrl)
               .map((f) => (
                 <li key={f.label}>

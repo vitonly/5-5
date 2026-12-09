@@ -21,7 +21,7 @@ export function PcRunList({ runs, names }: { runs: PoligonPcRun[]; names?: Recor
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[15px] font-medium text-[var(--text)]">
                 {names ? `${names[r.userId] ?? "Ученик"} · ` : ""}
-                {f?.title ?? r.faultId}
+                {r.done || names ? f?.title ?? r.faultId : "Архивная попытка на ПК"}
               </span>
               <span className="flex items-center gap-2">
                 <span className="font-mono-num text-[14px] font-semibold">

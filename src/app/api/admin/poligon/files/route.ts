@@ -18,6 +18,9 @@ async function postHandler(request: NextRequest) {
   const url = String(body.url ?? "");
   if (!VARIANT_IDS.has(variantId)) return NextResponse.json({ error: "Нет такого варианта" }, { status: 400 });
   if (!url.startsWith("/uploads/")) return NextResponse.json({ error: "Файл должен быть загружен на сайт" }, { status: 400 });
+  if (variantId.startsWith("g-") && !/^\/uploads\/[\w-]+\.(?:mp4|avi|mov|webm)$/i.test(url)) {
+    return NextResponse.json({ error: "Приложите исходное видео MP4, AVI, MOV или WebM" }, { status: 400 });
+  }
   const file = await prisma.poligonVariantFile.create({
     data: { variantId, url, label: String(body.label ?? "Файл").slice(0, 200) || "Файл" },
   });

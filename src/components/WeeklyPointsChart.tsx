@@ -1,28 +1,26 @@
 import { formatPoints } from "@/lib/points";
+import { weeklyDay } from "@/lib/weekly-activity-rules";
+import { parseAppDateTime } from "@/lib/utils";
 import type { PointLog } from "@prisma/client";
 
 function startOfWeek(d: Date) {
-  const x = new Date(d);
-  const day = x.getDay();
-  const diff = day === 0 ? -6 : 1 - day;
-  x.setDate(x.getDate() + diff);
-  x.setHours(0, 0, 0, 0);
-  return x;
+  const day = weeklyDay(d);
+  const weekday = new Date(`${day}T00:00:00Z`).getUTCDay();
+  return new Date(parseAppDateTime(day).getTime() - ((weekday + 6) % 7) * 86_400_000);
 }
 
 function weekLabel(d: Date) {
-  const dd = String(d.getDate()).padStart(2, "0");
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const [, mm, dd] = weeklyDay(d).split("-");
   return `${dd}.${mm}`;
 }
 
-export function WeeklyPointsChart({ logs, weeks = 8 }: { logs: PointLog[]; weeks?: number }) {
-  const now = new Date();
+export function WeeklyPointsChart({ logs, seasonStart, weeks = 8 }: { logs: PointLog[]; seasonStart: Date | null; weeks?: number }) {
+  const currentWeek = startOfWeek(new Date()).getTime();
+  const firstWeek = seasonStart ? startOfWeek(seasonStart).getTime() : null;
   const buckets: { start: Date; total: number }[] = [];
   for (let i = weeks - 1; i >= 0; i--) {
-    const start = startOfWeek(new Date(now));
-    start.setDate(start.getDate() - i * 7);
-    buckets.push({ start, total: 0 });
+    const start = new Date(currentWeek - i * 7 * 86_400_000);
+    if (firstWeek !== null && start.getTime() >= firstWeek) buckets.push({ start, total: 0 });
   }
 
   for (const log of logs) {
@@ -38,6 +36,7 @@ export function WeeklyPointsChart({ logs, weeks = 8 }: { logs: PointLog[]; weeks
       <p className="eyebrow text-[var(--text-3)]">
         Очки по неделям
       </p>
+      {logs.length === 0 ? <p className="mt-3 text-sm text-[var(--text-3)]">Пока нет начислений за текущий сезон</p> :
       <div className="mt-4 flex h-36 items-end gap-2">
         {buckets.map((b) => {
           const h = Math.max(4, (Math.abs(b.total) / maxAbs) * 100);
@@ -60,7 +59,7 @@ export function WeeklyPointsChart({ logs, weeks = 8 }: { logs: PointLog[]; weeks
             </div>
           );
         })}
-      </div>
+      </div>}
     </div>
   );
 }

@@ -1,0 +1,21 @@
+[data-gd="practice"] { line-height:1.65; overflow-wrap:anywhere; }
+[data-gd="practice"] h2 { font-size:1.4rem; margin:0 0 12px; }
+[data-gd="practice"] h3 { font-size:1.15rem; margin-top:24px; }
+[data-gd="practice"] p { margin:12px 0; }
+[data-gd="practice"] button { padding:10px 14px; min-height:44px; border:1px solid var(--border,#b7cbd7); border-radius:10px; background:var(--surface,#fff); color:var(--text,#12334b); cursor:pointer; margin:4px; font:inherit; }
+[data-gd="practice"] button:hover { background:var(--surface-muted,#eef7f5); }
+[data-gd="practice"] button[aria-pressed="true"] { background:#12334b; color:#fff; border-color:#12334b; }
+[data-gd="practice"] button:focus-visible,[data-gd="practice"] input:focus-visible,[data-gd="practice"] textarea:focus-visible { outline:3px solid #2186b4; outline-offset:3px; }
+[data-gd="practice"] .gd-field { display:block; margin:16px 0; }
+[data-gd="practice"] .gd-field>span { display:block; font-weight:600; margin-bottom:7px; }
+[data-gd="practice"] .gd-field textarea,[data-gd="practice"] .gd-field input { box-sizing:border-box; width:100%; border:1px solid var(--border,#b7cbd7); border-radius:10px; padding:12px; background:var(--surface,#fff); color:var(--text,#12334b); font:inherit; }
+[data-gd="practice"] .gd-result { padding:12px; border-radius:8px; border-left:4px solid; }
+[data-gd="practice"] .gd-pass { background:#e8f7ef; color:#164b36; }
+[data-gd="practice"] .gd-fail { background:#fff1e8; color:#763214; }
+[data-gd="practice"] .gd-clock { font-size:3rem; font-variant-numeric:tabular-nums; font-weight:700; }
+[data-gd="practice"] fieldset { padding:16px; margin:16px 0; border:1px solid var(--border,#b7cbd7); border-radius:10px; }
+[data-gd="practice"] fieldset label { display:block; padding:8px 0; }
+[data-gd="practice"] input[type="checkbox"],[data-gd="practice"] input[type="radio"] { margin-right:8px; }
+[data-gd="practice"] a { text-decoration:underline; }
+[data-gd="practice"] details { padding:14px; background:var(--surface-muted,#eef5f9); border-radius:10px; }
+[data-gd="practice"] summary { cursor:pointer; font-weight:600; }

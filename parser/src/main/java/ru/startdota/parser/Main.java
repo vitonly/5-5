@@ -1,21 +1,31 @@
 package ru.startdota.parser;
 
+import skadistats.clarity.wire.shared.common.proto.CommonNetworkBaseTypes.CNETMsg_Tick;
+
+import skadistats.clarity.processor.reader.OnMessage;
+
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import skadistats.clarity.model.CombatLogEntry;
 import skadistats.clarity.model.Entity;
 import skadistats.clarity.model.FieldPath;
+import skadistats.clarity.processor.entities.OnEntityCreated;
+import skadistats.clarity.processor.entities.OnEntityUpdated;
+import skadistats.clarity.processor.entities.OnEntityDeleted;
 import skadistats.clarity.model.StringTable;
 import skadistats.clarity.processor.entities.Entities;
 import skadistats.clarity.processor.entities.UsesEntities;
 import skadistats.clarity.processor.gameevents.OnCombatLogEntry;
 import skadistats.clarity.processor.reader.OnTickStart;
+import skadistats.clarity.ClarityException;
+import skadistats.clarity.Clarity;
 import skadistats.clarity.processor.runner.Context;
+import skadistats.clarity.processor.runner.ControllableRunner;
 import skadistats.clarity.processor.runner.SimpleRunner;
 import skadistats.clarity.processor.stringtables.StringTables;
 import skadistats.clarity.processor.stringtables.UsesStringTable;
 import skadistats.clarity.source.InputStreamSource;
-import skadistats.clarity.wire.dota.common.proto.DOTACombatLog.DOTA_COMBATLOG_TYPES;
+import skadistats.clarity.source.MappedFileSource;
 
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -33,7 +43,7 @@ import java.util.Set;
 import java.util.Locale;
 
 /**
- * Парсер демок Dota 2 для СТАРТ+ на базе clarity 4 (как у OpenDota). Нужна Java 21.
+ * Парсер демок Dota 2 для СТАРТ+ на базе clarity 5 (как у OpenDota). Нужна Java 21.
  *
  *   java -jar startplus-parser.jar match.dem        — разобрать файл (.dem, .dem.bz2, .dem.gz), JSON в stdout
  *   java -jar startplus-parser.jar --serve 5600     — HTTP: POST /parse (тело = .dem), GET /health
@@ -49,6 +59,117 @@ public class Main {
 
     private static final long STEAM_ID_BASE = 76561197960265728L;
     private static final int INVALID_HANDLE = 0xFFFFFF;
+    private Long replayMatchId;
+    private final MvpEvents mvp = new MvpEvents();
+    private final Map<Entity, String> selectedHeroes = new HashMap<>();
+    private double nextHealthSample = Double.NEGATIVE_INFINITY;
+    private double gameEnd = Double.NaN;
+    private float clock;
+    private Integer mvpServerTick;
+
+    @OnMessage(CNETMsg_Tick.class)
+    public void onMvpServerTick(CNETMsg_Tick message) {
+        mvpServerTick = message.getTick();
+    }
+
+    private Float mvpGameTime(Entity rules) {
+        Float legacyTime = flt(rules, "m_pGameRules.m_fGameTime");
+        if (legacyTime != null) return legacyTime;
+
+        Object paused = prop(rules, "m_pGameRules.m_bGamePaused");
+        Integer pausedTicks = num(rules, "m_pGameRules.m_nTotalPausedTicks");
+        if (!(paused instanceof Boolean) || pausedTicks == null) return null;
+
+        Integer tick = Boolean.TRUE.equals(paused)
+            ? num(rules, "m_pGameRules.m_nPauseStartTick")
+            : mvpServerTick;
+        return tick == null ? null : (tick - pausedTicks) / 30.0f;
+    }
+    private boolean clockReady;
+    private final Map<Integer, Double> pendingWard = new HashMap<>();
+    private final Set<String> auditWardClasses = new HashSet<>();
+
+    @OnEntityCreated(classPattern = "(?i).*ward.*")
+    public void auditWardClass(Entity ward) {
+        if (Boolean.getBoolean("startdota.auditWards") && auditWardClasses.add(ward.getDtClass().getDtName())) {
+            System.err.println("WARD_CLASS " + ward.getDtClass().getDtName());
+        }
+    }
+
+    @OnEntityCreated(classPattern = "CDOTA_NPC_Observer_Ward")
+    public void wardCreated(Context ctx, Entity ward) {
+        observeWard(ctx, ward);
+    }
+
+    @OnEntityUpdated(classPattern = "CDOTA_NPC_Observer_Ward")
+    public void wardUpdated(Context ctx, Entity ward, FieldPath[] paths, int count) {
+        observeWard(ctx, ward);
+    }
+
+    @OnEntityDeleted(classPattern = "CDOTA_NPC_Observer_Ward")
+    public void wardDeleted(Context ctx, Entity ward) {
+        if (!Double.isFinite(gameEnd)) closeWard(ward.getIndex(), ctx.getTick());
+    }
+
+    private void closeWard(int handle, int replayTick) {
+        if (pendingWard.remove(handle) != null) mvp.recordIssue("closed_ward_without_owner");
+        var w = mvp.activeWards.remove(handle);
+        if (w != null) mvp.closedWards.add(new MvpEvents.ClosedWard(w, clock, replayTick));
+    }
+
+    private void observeWard(Context ctx, Entity ward) {
+        if (!clockReady || Double.isFinite(gameEnd)) return;
+        int handle = ward.getIndex();
+        Integer life = num(ward,"m_lifeState");
+        if (life == null) return;
+        if (life != 0) { closeWard(handle, ctx.getTick()); return; }
+        if (mvp.activeWards.containsKey(handle)) return;
+        double start = pendingWard.computeIfAbsent(handle,k -> (double)clock);
+        Integer ownerId = num(ward, "m_nPlayerOwnerID");
+        Integer team = num(ward,"m_iTeamNum");
+        if (ownerId != null && ownerId >= 0 && team != null && (team == 2 || team == 3)) {
+            pendingWard.remove(handle);
+            mvp.activeWards.put(handle,new MvpEvents.Ward(ownerId, team, start));
+        }
+    }
+
+    @OnEntityUpdated(classPattern = "CDOTA_Unit_Hero_.*")
+    public void recordHeroHealth(Context ctx, Entity hero, FieldPath[] paths, int count) {
+        String unit = selectedHeroes.get(hero);
+        if (unit == null || !clockReady || Double.isFinite(gameEnd)) return;
+        recordHealth(unit, hero, clock);
+    }
+
+    private void recordHealth(String unit, Entity hero, double time) {
+        Integer hp = num(hero, "m_iHealth");
+        Integer max = num(hero, "m_iMaxHealth");
+        if (hp != null && max != null && max > 0) mvp.sample(unit, time, hp, max);
+    }
+
+    private void sampleHealth(Context ctx, Entities entities, Entity rules) {
+        Float now = mvpGameTime(rules);
+        if (now == null) return;
+        clock = now;
+        clockReady = true;
+        Integer state = num(rules,"m_pGameRules.m_nGameState");
+        if (state != null && state == 7 && !Double.isFinite(gameEnd)) gameEnd = now;
+        if (now < nextHealthSample || Double.isFinite(gameEnd)) return;
+        nextHealthSample = now + 1;
+        selectedHeroes.clear();
+        Entity pr = firstEntity(entities,"CDOTA_PlayerResource");
+        if (pr == null) return;
+        var names = ctx.getProcessor(StringTables.class).forName("EntityNames");
+        for (int i = 0; i < 24; i++) {
+            Integer handle = num(pr,idx("m_vecPlayerTeamData.%i.m_hSelectedHero",i));
+            Entity hero = handle == null || handle == INVALID_HANDLE ? null : entities.getByHandle(handle);
+            if (hero == null) continue;
+            String unit = entityName(names,hero);
+            if (unit != null) {
+                selectedHeroes.put(hero, unit);
+                recordHealth(unit, hero, now);
+            }
+        }
+    }
 
     public static void main(String[] args) throws Exception {
         if (args.length >= 1 && "--serve".equals(args[0])) {
@@ -61,13 +182,11 @@ public class Main {
             System.exit(2);
         }
         Path src = Path.of(args[0]);
-        Path copy = Files.createTempFile("startplus-cli-", ".dem");
-        Files.copy(src, copy, StandardCopyOption.REPLACE_EXISTING);
-        Path dem = unpackIfCompressed(copy);
+        Path dem = unpackIfCompressed(src, false);
         try {
             System.out.println(parseFile(dem));
         } finally {
-            Files.deleteIfExists(dem);
+            if (!dem.equals(src)) Files.deleteIfExists(dem);
         }
     }
 
@@ -80,7 +199,6 @@ public class Main {
     private final Map<String, Long> damageTaken = new HashMap<>();
     private final Map<String, Long> obsPlacedLog = new HashMap<>();
     private final Map<String, Long> senPlacedLog = new HashMap<>();
-    private final Map<String, Long> obsKilled = new HashMap<>();
     private final Map<String, Long> senKilled = new HashMap<>();
     private final Map<String, Long> towerKills = new HashMap<>();
     private final Map<String, Long> roshanKills = new HashMap<>();
@@ -123,7 +241,12 @@ public class Main {
     @OnCombatLogEntry
     public void onCombatLog(Context ctx, CombatLogEntry e) {
         try {
-            DOTA_COMBATLOG_TYPES type = e.getType();
+            mvp.combat(e, ctx.getTick(), !Double.isFinite(gameEnd));
+        } catch (RuntimeException ex) {
+            mvp.recordIssue("combat_log_exception_" + ex.getClass().getSimpleName());
+        }
+        try {
+            var type = e.getType();
             String attacker = e.getAttackerName();
             String target = e.getTargetName();
             boolean heroAttacker = e.isAttackerHero() && !e.isAttackerIllusion();
@@ -146,8 +269,7 @@ public class Main {
                         killNames.add(new String[]{heroAttacker ? attacker : null, target});
                     }
                     if (!heroAttacker) return;
-                    if (target.contains("observer_wards")) inc(obsKilled, attacker, 1);
-                    else if (target.contains("sentry_wards")) inc(senKilled, attacker, 1);
+                    if (target.contains("sentry_wards")) inc(senKilled, attacker, 1);
                     else if (target.contains("_tower")) inc(towerKills, attacker, 1);
                     else if (target.contains("roshan")) inc(roshanKills, attacker, 1);
                 }
@@ -185,8 +307,13 @@ public class Main {
         try {
             Entities entities = ctx.getProcessor(Entities.class);
             if (entities == null) return;
-            Entity rules = entities.getByDtName("CDOTAGamerulesProxy");
+            Entity rules = firstEntity(entities, "CDOTAGamerulesProxy");
             if (rules == null) return;
+            try {
+                sampleHealth(ctx, entities, rules);
+            } catch (RuntimeException ex) {
+                mvp.recordIssue("health_snapshot_exception_" + ex.getClass().getSimpleName());
+            }
             if (!draftDone) readDraft(rules);
             sampleTimeline(entities, rules);
         } catch (Exception ignored) { }
@@ -217,20 +344,21 @@ public class Main {
 
     /** Раз в игровую минуту: нетворс и опыт каждого игрока (для графика преимущества) */
     private void sampleTimeline(Entities entities, Entity rules) {
-        Float gameTime = flt(rules, "m_pGameRules.m_fGameTime");
+        Float gameTime = mvpGameTime(rules);
         Float start = flt(rules, "m_pGameRules.m_flGameStartTime");
         if (gameTime == null || start == null || start <= 0) return;
-        float t = gameTime - start;
+        Float end = flt(rules, "m_pGameRules.m_flGameEndTime");
+        float t = (end != null && end > 0 ? Math.min(gameTime, end) : gameTime) - start;
         if (t < nextMinute * 60f) return;
-        Entity pr = entities.getByDtName("CDOTA_PlayerResource");
-        Entity radiant = entities.getByDtName("CDOTA_DataRadiant");
-        Entity dire = entities.getByDtName("CDOTA_DataDire");
+        Entity pr = firstEntity(entities, "CDOTA_PlayerResource");
+        Entity radiant = firstEntity(entities, "CDOTA_DataRadiant");
+        Entity dire = firstEntity(entities, "CDOTA_DataDire");
         if (pr == null) return;
         int ri = 0, di = 0;
         for (int i = 0; i < 24; i++) {
             Integer team = num(pr, idx("m_vecPlayerData.%i.m_iPlayerTeam", i));
             if (team == null || (team != 2 && team != 3)) continue;
-            int slot = team == 2 ? ri++ : di++;
+            int slot = teamSlot(pr, i, team == 2 ? ri++ : di++);
             String d = "m_vecDataTeam." + String.format(Locale.ROOT, "%04d", slot) + ".";
             Entity data = team == 2 ? radiant : dire;
             Integer nw = num(data, d + "m_iNetWorth");
@@ -245,6 +373,11 @@ public class Main {
         List<Integer> list = m.computeIfAbsent(player, k -> new ArrayList<>());
         while (list.size() < minute) list.add(list.isEmpty() ? 0 : list.get(list.size() - 1));
         list.add(v == null ? (list.isEmpty() ? 0 : list.get(list.size() - 1)) : v);
+    }
+
+    private static int teamSlot(Entity resource, int player, int fallback) {
+        Integer slot = num(resource, idx("m_vecPlayerTeamData.%i.m_iTeamSlot", player));
+        return slot != null && slot >= 0 && slot < 5 ? slot : fallback;
     }
 
     /* ---------------- HTTP ---------------- */
@@ -306,6 +439,10 @@ public class Main {
      * Распознаём по сигнатуре и распаковываем во временный файл; обычный .dem возвращаем как есть.
      */
     static Path unpackIfCompressed(Path file) throws Exception {
+        return unpackIfCompressed(file, true);
+    }
+
+    private static Path unpackIfCompressed(Path file, boolean deleteInput) throws Exception {
         byte[] head = new byte[4];
         int n;
         try (InputStream in = Files.newInputStream(file)) {
@@ -329,27 +466,80 @@ public class Main {
                      : new java.util.zip.GZIPInputStream(raw, 1 << 16)) {
             Files.copy(in, out, StandardCopyOption.REPLACE_EXISTING);
         }
-        Files.deleteIfExists(file);
+        if (deleteInput) Files.deleteIfExists(file);
         return out;
     }
 
     public static synchronized String parseFile(Path file) throws Exception {
         Main processor = new Main();
+        // The networked match ID can contain only the low 32 bits. File info keeps the full ID.
+        var info = Clarity.infoForFile(file.toString());
+        if (info.hasGameInfo() && info.getGameInfo().hasDota()) {
+            long id = info.getGameInfo().getDota().getMatchId();
+            if (id > 0) processor.replayMatchId = id;
+        }
         try (InputStream in = new java.io.BufferedInputStream(Files.newInputStream(file), 1 << 20)) {
             Context ctx = new SimpleRunner(new InputStreamSource(in)).runWith(processor).getContext();
-            return processor.summary(ctx);
+            return processor.summary(ctx, false);
+        } catch (ClarityException ex) {
+            if (ex.getMessage() == null || !ex.getMessage().contains("no dtClass found")) throw ex;
+            System.err.println("Recovering final scoreboard after entity decoder failure: " + ex.getMessage());
+            return recoverFinalScoreboard(file, processor);
         }
     }
 
-    private String summary(Context ctx) {
+    @UsesEntities
+    @UsesStringTable("EntityNames")
+    public static class ScoreboardEntities { }
+
+    public record CombatLogOnly(Main target) {
+        @OnCombatLogEntry
+        public void onEntry(Context ctx, CombatLogEntry entry) {
+            target.onCombatLog(ctx, entry);
+        }
+    }
+
+    private static String recoverFinalScoreboard(Path file, Main partial) throws Exception {
+        Main recovered = new Main();
+        recovered.replayMatchId = partial.replayMatchId;
+        if (partial.draftDone) recovered.draft.addAll(partial.draft);
+        // Re-read events without decoding entities. The first pass stopped mid-game.
+        try (var source = new MappedFileSource(file.toString())) {
+            new SimpleRunner(source).runWith(new CombatLogOnly(recovered));
+        }
+        try (var source = new MappedFileSource(file.toString())) {
+            var runner = new ControllableRunner(source);
+            int lastTick = runner.getLastTick();
+            runner.runWith(new ScoreboardEntities());
+            try {
+                runner.seek(lastTick);
+                Context ctx = runner.getContext();
+                Entity rules = firstEntity(ctx.getProcessor(Entities.class), "CDOTAGamerulesProxy");
+                Integer winner = num(rules, "m_pGameRules.m_nGameWinner");
+                if (winner == null || (winner != 2 && winner != 3)) {
+                    throw new IllegalStateException("Не удалось восстановить итоговое состояние игры");
+                }
+                return recovered.summary(ctx, true);
+            } finally {
+                runner.halt();
+                runner.join();
+            }
+        }
+    }
+
+    private static Entity firstEntity(Entities entities, String className) {
+        return entities.stream().filter(Entities.byDtName(className)).findFirst().orElse(null);
+    }
+
+    private String summary(Context ctx, boolean recovered) {
         Entities entities = ctx.getProcessor(Entities.class);
         StringTables tables = ctx.getProcessor(StringTables.class);
         StringTable names = tables != null ? tables.forName("EntityNames") : null;
 
-        Entity pr = entities.getByDtName("CDOTA_PlayerResource");
-        Entity radiant = entities.getByDtName("CDOTA_DataRadiant");
-        Entity dire = entities.getByDtName("CDOTA_DataDire");
-        Entity rules = entities.getByDtName("CDOTAGamerulesProxy");
+        Entity pr = firstEntity(entities, "CDOTA_PlayerResource");
+        Entity radiant = firstEntity(entities, "CDOTA_DataRadiant");
+        Entity dire = firstEntity(entities, "CDOTA_DataDire");
+        Entity rules = firstEntity(entities, "CDOTAGamerulesProxy");
         if (pr == null) {
             return "{\"ok\":false,\"error\":\"В демке нет данных игроков (CDOTA_PlayerResource)\"}";
         }
@@ -357,17 +547,60 @@ public class Main {
         Integer winner = num(rules, "m_pGameRules.m_nGameWinner");
         Float gameTime = flt(rules, "m_pGameRules.m_fGameTime");
         Float startTime = flt(rules, "m_pGameRules.m_flGameStartTime");
-        int duration = (gameTime != null && startTime != null && startTime > 0)
-                ? Math.max(0, Math.round(gameTime - startTime)) : 0;
-        Long matchId = lng(rules, "m_pGameRules.m_unMatchID64");
+        // Finished replays expose the actual end time even when m_fGameTime is absent.
+        Float endTime = flt(rules, "m_pGameRules.m_flGameEndTime");
+        Float finalTime = endTime != null && endTime > 0 ? endTime : gameTime;
+        int duration = (finalTime != null && startTime != null && startTime > 0)
+                ? Math.max(0, Math.round(finalTime - startTime)) : 0;
+        if (Boolean.getBoolean("startdota.auditScoreboard")) {
+            System.err.printf("SCOREBOARD_CLOCK start=%s end=%s pausedTicks=%s%n", startTime, endTime,
+                num(rules, "m_pGameRules.m_nTotalPausedTicks"));
+        }
+        Long matchId = replayMatchId != null ? replayMatchId : lng(rules, "m_pGameRules.m_unMatchID64");
 
+        Map<Integer, Integer> wardOwnerBySlot = new HashMap<>();
+        if (!recovered) {
+            int radiantSlot = 0, direSlot = 0;
+            for (int i = 0; i < 24; i++) {
+                Integer side = num(pr,idx("m_vecPlayerData.%i.m_iPlayerTeam",i));
+                if (side == null || (side != 2 && side != 3)) continue;
+                int slot = teamSlot(pr, i, side == 2 ? radiantSlot++ : direSlot++);
+                Integer ownerId = num(side == 2 ? radiant : dire, idx("m_vecDataTeam.%i.m_nPlayerID", slot));
+                Integer h = num(pr,idx("m_vecPlayerTeamData.%i.m_hSelectedHero",i));
+                Entity hero = h == null || h == INVALID_HANDLE ? null : entities.getByHandle(h);
+                String unit = hero == null ? null : entityName(names,hero);
+                if (unit == null) {
+                    mvp.recordIssue("hero_entity_unavailable");
+                    continue;
+                }
+                if (!mvp.health.containsKey(unit)) mvp.recordIssue("missing_hero_health_history");
+                mvp.team.put(unit,side);
+                mvp.slot.put(unit,i);
+                if (ownerId != null && ownerId >= 0) wardOwnerBySlot.put(i, ownerId);
+            }
+            if (!clockReady) mvp.recordIssue("missing_game_clock");
+            if (!mvp.hasCombatEvents()) mvp.recordIssue("missing_combat_events");
+            if (mvp.team.size() != 10) mvp.recordIssue("incomplete_hero_roster");
+            for (int ignored : pendingWard.keySet()) mvp.recordIssue("active_ward_without_owner");
+            if (clockReady && mvp.team.size() == 10) {
+                mvp.finish(endTime != null && endTime > 0 ? endTime : Double.isFinite(gameEnd) ? gameEnd : clock);
+            }
+            for (int ownerId : mvp.wardUptime.keySet()) {
+                if (java.util.Collections.frequency(wardOwnerBySlot.values(), ownerId) != 1) {
+                    mvp.recordIssue("unmapped_ward_owner");
+                }
+            }
+            if (Boolean.getBoolean("startdota.auditWards")) System.err.println("WARD_OWNERS " + wardOwnerBySlot);
+        }
+        if (winner == null || (winner != 2 && winner != 3)) mvp.recordIssue("missing_match_winner");
+        boolean mvpReady = !recovered && mvp.isComplete();
         List<String> players = new ArrayList<>();
         int radiantIdx = 0, direIdx = 0, radiantKills = 0, direKills = 0;
 
         for (int i = 0; i < 24; i++) {
             Integer team = num(pr, idx("m_vecPlayerData.%i.m_iPlayerTeam", i));
             if (team == null || (team != 2 && team != 3)) continue;
-            int teamSlot = team == 2 ? radiantIdx++ : direIdx++;
+            int teamSlot = teamSlot(pr, i, team == 2 ? radiantIdx++ : direIdx++);
             Entity data = team == 2 ? radiant : dire;
 
             Long steamId = lng(pr, idx("m_vecPlayerData.%i.m_iPlayerSteamID", i));
@@ -431,16 +664,22 @@ public class Main {
                     .put("totalGold", gold)
                     .put("totalXp", xp)
                     .put("heroUnit", heroUnit)
-                    .put("heroDamage", pick(this.heroDamage, heroUnit, heroDamage))
-                    .put("towerDamage", pick(this.towerDamage, heroUnit, towerDamage))
+                    .put("heroDamage", pick(this.heroDamage, heroUnit, combatDamageFallback(heroDamage, this.heroDamage, mvpReady)))
+                    .put("towerDamage", towerDamage != null ? towerDamage
+                        : pick(this.towerDamage, heroUnit, combatDamageFallback(null, this.towerDamage, mvpReady)))
                     .put("healing", pick(this.healing, heroUnit, healing != null ? (int) Math.round(healing.doubleValue()) : null))
                     .put("damageTaken", pick(this.damageTaken, heroUnit, null))
+                    .put("controlSeconds", mvpReady ? mvp.control.getOrDefault(heroUnit,0.0) : null)
+                    .put("visionSeconds", mvpReady ? mvp.vision.getOrDefault(i, 0.0)
+                        + mvp.wardUptime.getOrDefault(wardOwnerBySlot.get(i), 0.0) : null)
+                    .put("saves", mvpReady ? mvp.saves.getOrDefault(heroUnit,0) : null)
+                    .put("allyHealing", mvpReady ? mvp.healing.getOrDefault(heroUnit,0) : null)
                     .put("stuns", stuns != null ? Math.round(stuns.doubleValue() * 10) / 10.0 : null)
                     .put("campsStacked", campsStacked != null ? campsStacked : pick(this.campsStackedLog, heroUnit, null))
                     .put("runePickups", runePickups != null ? runePickups : pick(this.runesLog, heroUnit, null))
                     .put("obsPlaced", obsPlaced != null ? obsPlaced : pick(this.obsPlacedLog, heroUnit, 0))
                     .put("senPlaced", senPlaced != null ? senPlaced : pick(this.senPlacedLog, heroUnit, 0))
-                    .put("obsKilled", pick(this.obsKilled, heroUnit, 0))
+                    .put("obsKilled", mvpReady ? mvp.observerDewards.getOrDefault(heroUnit, 0) : null)
                     .put("senKilled", pick(this.senKilled, heroUnit, 0))
                     .put("towerKills", pick(this.towerKills, heroUnit, 0))
                     .put("roshanKills", pick(this.roshanKills, heroUnit, 0))
@@ -456,10 +695,15 @@ public class Main {
             players.add(p.toString());
         }
 
+        if (recovered && (radiantIdx != 5 || direIdx != 5)) {
+            throw new IllegalStateException("Не удалось восстановить составы обеих команд 5×5");
+        }
         return new Json()
                 .put("ok", true)
                 .put("matchId", matchId != null && matchId > 0 ? String.valueOf(matchId) : null)
                 .put("durationSec", duration)
+                .put("mvpDataStatus", mvpReady ? "complete" : recovered ? "scoreboard_only" : "incomplete_events")
+                .putRaw("mvpDataIssues", mvp.issuesJson())
                 .put("radiantWin", winner == null ? null : (Object) (winner == 2))
                 .put("radiantScore", radiantKills)
                 .put("direScore", direKills)
@@ -510,6 +754,12 @@ public class Main {
         return fallback;
     }
 
+    /** When this damage stream was observed, a player with no matching events dealt zero. */
+    private static Integer combatDamageFallback(Integer scoreboard, Map<String, Long> log, boolean complete) {
+        if (scoreboard != null) return scoreboard;
+        return complete && !log.isEmpty() ? 0 : null;
+    }
+
     private static String entityName(StringTable names, Entity e) {
         Integer idx = num(e, "m_pEntity.m_nameStringTableIndex");
         if (idx == null) idx = num(e, "m_pEntity.m_nameStringableIndex");
@@ -546,9 +796,7 @@ public class Main {
     private static Object prop(Entity e, String name) {
         if (e == null) return null;
         try {
-            FieldPath fp = e.getDtClass().getFieldPathForName(name);
-            if (fp == null) return null;
-            return e.getPropertyForFieldPath(fp);
+            return e.getProperty(name);
         } catch (Exception ex) {
             return null;
         }

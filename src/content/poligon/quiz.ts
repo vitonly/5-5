@@ -2,6 +2,7 @@
  * Блиц по материалу подготовки — как устный блиц-опрос на площадке.
  * Вопросы не про баллы, а про то, что надо знать и уметь. У каждого — ссылка на урок для повторения.
  */
+import { DECISIONS } from "@/lib/poligon/gd-practice";
 import type { ModuleCode } from "@/lib/poligon/types";
 
 export type QuizQuestion = {
@@ -17,6 +18,8 @@ export type QuizQuestion = {
 };
 
 export const QUIZ: Partial<Record<ModuleCode, QuizQuestion[]>> = {
+  g: DECISIONS.g.map(q => ({ id: q.id, q: q.question, options: q.options, answer: q.correct, why: q.why, lessonId: q.lesson })),
+  d: DECISIONS.d.map(q => ({ id: q.id, q: q.question, options: q.options, answer: q.correct, why: q.why, lessonId: q.lesson })),
   a: [
     { id: "a-q1", q: "Как называются пять обязательных разделов регламента?", options: ["Введение, Участники, Сетка, Время, Призы", "Общие положения, Участники, Формат соревнований, Расписание, Награждение", "Цели, Команды, Правила, Расписание, Финансы", "Общие положения, Регистрация, Матчи, Призы, Контакты"], answer: 1, why: "Только такие названия — их сверяют с шаблоном.", lessonId: "a-l3" },
     { id: "a-q2", q: "Главный закон о спорте, на который ссылается положение:", options: ["Федеральный закон от 04.12.2007 № 329-ФЗ", "Федеральный закон № 152-ФЗ «О персональных данных»", "Приказ Минспорта № 22", "Устав ФКС России"], answer: 0, why: "329-ФЗ «О физической культуре и спорте в Российской Федерации».", lessonId: "a-l2" },

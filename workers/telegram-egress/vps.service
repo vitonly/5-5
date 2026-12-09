@@ -1,0 +1,19 @@
+[Unit]
+Description=StartDota Telegram egress
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+WorkingDirectory=/opt/startdota-telegram-egress
+EnvironmentFile=/etc/startdota-telegram-egress.env
+ExecStart=/usr/bin/node /opt/startdota-telegram-egress/vps.mjs
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

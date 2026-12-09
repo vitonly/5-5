@@ -10,7 +10,6 @@ import {
 } from "@/lib/telegram";
 import { TELEGRAM_NOT_LINKED, upsertTelegramUser } from "@/lib/telegram-auth";
 import { handleMatchSignupCallback } from "@/lib/match-signup";
-import { castMvpVote, formatMvpStatusTelegram } from "@/lib/match-mvp";
 import { displayName, formatDate, parseJsonArray } from "@/lib/utils";
 import { formatPoints } from "@/lib/points";
 import { rankLabel } from "@/lib/labels";
@@ -273,9 +272,6 @@ async function linkByTelegramId(from: TelegramUserMsg, chatId: string) {
       where: { id: existing.id },
       data: {
         telegramChatId: chatId,
-        firstName: from.first_name,
-        lastName: from.last_name || null,
-        username: from.username || null,
       },
     });
     return existing.id;
@@ -314,9 +310,6 @@ async function linkByToken(token: string, from: TelegramUserMsg, chatId: string)
     data: {
       telegramId,
       telegramChatId: chatId,
-      firstName: from.first_name,
-      lastName: from.last_name || null,
-      username: from.username || null,
       // Одноразовый: после привязки токен больше не работает
       telegramLinkToken: null,
     },
@@ -422,8 +415,7 @@ async function replyLiveMenu(chatId: string, from: TelegramUserMsg, text: string
   }
 
   if (text === "MVP") {
-    const { text: mvpText, keyboard } = await formatMvpStatusTelegram(user.id);
-    await sendTelegramMessage(chatId, mvpText, keyboard ?? MAIN_KEYBOARD);
+    await sendTelegramMessage(chatId, "MVP каждой карты определяется по демке. Итоги — на странице 5×5.", MAIN_KEYBOARD);
     return;
   }
 
@@ -483,37 +475,7 @@ export async function handleTelegramUpdate(update: TelegramUpdate): Promise<void
     }
 
     if (cq.data.startsWith("mvp:")) {
-      const parts = cq.data.split(":");
-      const sessionId = parts[1];
-      const nomineeId = parts[2];
-      const voter = await findUserByTelegram(cq.from);
-      if (!voter) {
-        await answerCallbackQuery(cq.id, "Сначала привяжите Telegram", true);
-        return;
-      }
-      try {
-        const voteResult = await castMvpVote({
-          sessionId,
-          voterId: voter.id,
-          nomineeId,
-        });
-        await answerCallbackQuery(cq.id, "Голос за MVP принят");
-        const { text: mvpText } = await formatMvpStatusTelegram(voter.id);
-        const doneLine = voteResult.resolved
-          ? "\n\n📣 Все проголосовали — итог MVP разослан участникам."
-          : "";
-        await sendTelegramMessage(
-          chatId,
-          `✅ Голос учтён (анонимно).${doneLine}\n\n${mvpText}`,
-          MAIN_KEYBOARD
-        );
-      } catch (e) {
-        await answerCallbackQuery(
-          cq.id,
-          e instanceof Error ? e.message : "Ошибка",
-          true
-        );
-      }
+      await answerCallbackQuery(cq.id, "Голосование закрыто. MVP считается по демке.");
       return;
     }
 

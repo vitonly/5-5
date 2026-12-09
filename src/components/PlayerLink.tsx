@@ -12,6 +12,7 @@ type PlayerUser = {
 
 type PlayerLinkProps = {
   user: PlayerUser;
+  href?: string;
   viewer?: { id: string; role: string } | null;
   className?: string;
   children?: React.ReactNode;
@@ -20,11 +21,11 @@ type PlayerLinkProps = {
   avatar?: boolean | number;
 };
 
-export function PlayerLink({ user, viewer, className, children, onClick, avatar }: PlayerLinkProps) {
+export function PlayerLink({ user, href, viewer, className, children, onClick, avatar }: PlayerLinkProps) {
   const size = avatar === true ? 24 : typeof avatar === "number" ? avatar : 0;
   return (
     <Link
-      href={playerProfilePath(user.id, viewer)}
+      href={href ?? playerProfilePath(user.id, viewer)}
       className={cn(
         "font-medium text-[var(--points)] transition-colors hover:text-[var(--points-hover)] hover:underline",
         className,

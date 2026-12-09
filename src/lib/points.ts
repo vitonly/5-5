@@ -1,4 +1,5 @@
-import type { DotaRole } from "@prisma/client";
+import { removeCardReplay } from "./card-mvp-award";
+import type { DotaRole, Prisma } from "@prisma/client";
 import { prisma } from "./db";
 import { withSnapshot } from "./match-power";
 import { addSeriesPoints, removeSeriesPointsBySource, applySeriesPenalty } from "./match-series";
@@ -126,13 +127,23 @@ export async function removePointsBySource(
 }
 
 /** Сезонные очки учеников (сумма PointLog за сезон). Без сезона — текущий totalPoints. */
-export async function getSeasonLeaderboard(seasonId: string | null) {
-  const students = await prisma.user.findMany({
+type SeasonStanding = {
+  userId: string; firstName: string; lastName: string | null; username: string | null;
+  photoUrl: string | null; totalPoints: number; lifetimePoints: number;
+};
+
+export async function getSeasonLeaderboard(seasonId: string | null, db: Prisma.TransactionClient = prisma): Promise<SeasonStanding[]> {
+  const season = seasonId ? await db.ratingSeason.findUnique({
+    where: { id: seasonId }, select: { finalSnapshot: true },
+  }) : null;
+  const archived = (season?.finalSnapshot as { standings?: SeasonStanding[] } | null)?.standings;
+  if (archived) return archived;
+  const students = await db.user.findMany({
     where: { role: "STUDENT" },
     include: { profile: true },
   });
 
-  const lifetimeGrouped = await prisma.pointLog.groupBy({
+  const lifetimeGrouped = await db.pointLog.groupBy({
     by: ["userId"],
     _sum: { delta: true },
   });
@@ -155,7 +166,7 @@ export async function getSeasonLeaderboard(seasonId: string | null) {
       .sort((a, b) => b.totalPoints - a.totalPoints);
   }
 
-  const grouped = await prisma.pointLog.groupBy({
+  const grouped = await db.pointLog.groupBy({
     by: ["userId"],
     where: { seasonId },
     _sum: { delta: true },
@@ -175,7 +186,8 @@ export async function getSeasonLeaderboard(seasonId: string | null) {
       totalPoints: byUser[u.id] ?? 0,
       lifetimePoints: lifetimeByUser[u.id] ?? 0,
     }))
-    .sort((a, b) => b.totalPoints - a.totalPoints);
+    .sort((a, b) => b.totalPoints - a.totalPoints || a.firstName.localeCompare(b.firstName, "ru") ||
+      (a.lastName ?? "").localeCompare(b.lastName ?? "", "ru") || a.userId.localeCompare(b.userId));
 }
 
 /**
@@ -703,7 +715,10 @@ export async function undoMatchGame(
     }
   }
 
-  await prisma.matchGame.delete({ where: { id: gameId } });
+  await prisma.$transaction(async tx => {
+    await removeCardReplay(tx, game.sessionId, game.gameNumber);
+    await tx.matchGame.delete({ where: { id: gameId } });
+  });
   return game;
 }
 

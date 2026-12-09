@@ -12,9 +12,7 @@
   <properties>
     <maven.compiler.release>21</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <!-- Та же версия, что у OpenDota (odota/parser). 3.x не читает демки свежих патчей.
-         Если новые демки перестанут парситься — поднимите версию clarity. Нужна Java 21. -->
-    <clarity.version>4.0.1</clarity.version>
+    <clarity.version>5.0.1</clarity.version>
   </properties>
 
   <dependencies>
@@ -44,6 +42,11 @@
   <build>
     <finalName>startplus-parser</finalName>
     <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>3.13.0</version>
+      </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-shade-plugin</artifactId>

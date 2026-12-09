@@ -23,6 +23,7 @@ export type TelegramKeyboard = InlineKeyboard | ReplyKeyboard;
 export type TelegramSendResult = {
   ok: boolean;
   messageId?: number;
+  photoFileId?: string;
 };
 
 function uploadsDir(): string {
@@ -259,10 +260,17 @@ export async function sendTelegramPhotoBuffer(
     buffer,
     contentType: guessMime(filename),
   });
+  const photo = Array.isArray(data?.result?.photo) ? data.result.photo.at(-1) : null;
   return {
     ok,
     messageId: typeof data?.result?.message_id === "number" ? data.result.message_id : undefined,
+    photoFileId: typeof photo?.file_id === "string" ? photo.file_id : undefined,
   };
+}
+
+export async function sendTelegramPhotoReference(chatId: string, photo: string, caption: string) {
+  const { ok } = await telegramApi("sendPhoto", { chat_id: chatId, photo, caption, parse_mode: "HTML" });
+  return ok;
 }
 
 export async function editTelegramMessage(

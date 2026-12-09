@@ -1,13 +1,14 @@
 import { prisma } from "@/lib/db";
 import { applyHomeworkOverduePenalty, recalculateAllMatchWinPoints } from "@/lib/points";
-import { finalizeSeason, closeVoting, migrateLegacySeasonDeadlines } from "@/lib/seasons";
+import { closeVoting, closeLateSeasonVote, migrateLegacySeasonDeadlines } from "@/lib/seasons";
 import { formatDate } from "@/lib/utils";
 import { notifyChatId, sendTelegramMessage, escapeTelegramHtml as escapeHtml } from "@/lib/telegram";
-import { processMvpDeadlines } from "@/lib/match-mvp";
 import { checkAllAchievements } from "@/lib/achievements";
 import { snapshotRatings } from "@/lib/rating-history";
 import { syncHallPoints } from "@/lib/hall-of-fame";
 import { syncAllStudentsProgressFromOpenDota } from "@/lib/progress-opendota";
+import { settleWeeklyActivity } from "@/lib/weekly-activity";
+import { retryCardMvpNotices } from "@/lib/match-mvp";
 import { sealPlainTempPasswords } from "@/lib/temp-password";
 
 export async function processOverdueHomework() {
@@ -111,24 +112,8 @@ export async function processExpiredVoting() {
     await closeVoting(season.id);
     closed.push(season.id);
   }
-
-  return closed.length;
-}
-
-export async function processExpiredSeasons() {
-  const now = new Date();
-  const expired = await prisma.ratingSeason.findMany({
-    where: {
-      isActive: true,
-      closesAt: { lte: now },
-    },
-  });
-
-  const closed: string[] = [];
-  for (const season of expired) {
-    await finalizeSeason(season.id);
-    closed.push(season.id);
-  }
+  const current = await prisma.ratingSeason.findFirst({ where: { isActive: true, skillVotingVersion: 2 }, select: { id: true } });
+  if (current) await closeLateSeasonVote(current.id, { now });
 
   return closed.length;
 }
@@ -142,6 +127,7 @@ export async function cleanupLoginTickets() {
 }
 
 export async function runAutomation() {
+  await settleWeeklyActivity().catch(error => console.error("[automation] weekly activity", error));
   await migrateLegacySeasonDeadlines();
   // Временные пароли, записанные открытым текстом до шифрования, — шифруем
   const tempPasswordsSealed = await sealPlainTempPasswords().catch((e) => {
@@ -164,8 +150,7 @@ export async function runAutomation() {
     return 0;
   });
   const votingClosed = await processExpiredVoting();
-  const seasonsClosed = await processExpiredSeasons();
-  const mvpClosed = await processMvpDeadlines();
+  const seasonsClosed = 0;
   const snapshots = await snapshotRatings().catch((e) => {
     console.error("[automation] snapshots", e);
     return 0;
@@ -184,6 +169,7 @@ export async function runAutomation() {
     console.error("[automation] progress opendota", e);
     return { students: 0, synced: 0, privateCount: 0, errors: [String(e)] };
   });
+  await retryCardMvpNotices().catch(error => console.error("[automation] card MVP notices", error));
 
   return {
     hallChanged: hall.changed,
@@ -194,7 +180,6 @@ export async function runAutomation() {
     matchWinPointsFixed,
     votingClosed,
     seasonsClosed,
-    mvpClosed,
     snapshots,
     achievementsUnlocked,
     progressDota,

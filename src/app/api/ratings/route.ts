@@ -2,10 +2,15 @@ import { publicUserSelect } from "@/lib/public-user";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { PLAYER_ROLES } from "@/lib/coach";
-import { seasonPlayerIds } from "@/lib/season-participants";
+import { addGroupMembersToOpenVote, seasonPlayerIds } from "@/lib/season-participants";
 import { requireUser, requireAdmin } from "@/lib/session";
 import {
   finalizeSeason,
+  beginSeason,
+  getVotingSeason,
+  addLateSeasonVoter,
+  closeLateSeasonVote,
+  previewSeasonFinalization,
   refreshPlayerStrength,
   resetAllPowerToRankBase,
   recalculateAllPlayerStrengths,
@@ -17,6 +22,11 @@ import { parseAppDateTime } from "@/lib/utils";
 import { restoreSeasonPointsToProfiles } from "@/lib/points";
 import type { SeasonName, VibeValue } from "@prisma/client";
 import { handleAuth } from "@/lib/api-auth";
+import { SEASON_LABELS } from "@/lib/labels";
+import { aspectBallotScore, parseAspectScores } from "@/lib/rating-aspects";
+import { sendSeasonVoteNotices } from "@/lib/season-vote-notices";
+import { parseParticipantIds } from "@/lib/season-participant-ids";
+import { openVoteTargets } from "@/lib/season-vote-window";
 
 function clampScore100(n: unknown): number | null {
   const v = Number(n);
@@ -33,10 +43,12 @@ async function getHandler() {
   if (user.role === "ADMIN") {
     await migrateLegacySeasonDeadlines();
   }
+  await getVotingSeason();
 
   // Ученик видит только свои голоса; тренер — все. Пользователи — только публичные поля.
   const isAdmin = user.role === "ADMIN";
   const seasons = await prisma.ratingSeason.findMany({
+    omit: { finalSnapshot: true },
     include: {
       peerRatings: {
         where: isAdmin ? undefined : { raterId: user.id },
@@ -50,11 +62,12 @@ async function getHandler() {
     orderBy: [{ year: "desc" }, { name: "desc" }],
   });
 
-  const openSeason = seasons.find((s) => s.status === "OPEN");
+  const openSeason = seasons.find(s => s.isActive && (s.status === "OPEN" ||
+    openVoteTargets(s, parseParticipantIds(s.participantIds)).length > 0));
 
   // Кого оценивают: ученики и тренер (он тоже играет 5на5).
   // Ученику — только участники открытого голосования (тренер мог выбрать группу)
-  const onlyIds = !isAdmin && openSeason ? await seasonPlayerIds(openSeason) : null;
+  const onlyIds = !isAdmin && openSeason ? openVoteTargets(openSeason, await seasonPlayerIds(openSeason)) : null;
   const students = await prisma.user.findMany({
     where: { role: { in: PLAYER_ROLES }, ...(onlyIds ? { id: { in: onlyIds } } : {}) },
     select: { ...publicUserSelect, profile: isAdmin ? true : { select: { finalRating: true } } },
@@ -76,41 +89,28 @@ async function getHandler() {
 async function postHandler(request: NextRequest) {
   await requireAdmin();
   const body = await request.json();
-  const { name, year, closesAt, votingClosesAt } = body as {
+  const { name, year, groupId, closesAt, votingClosesAt } = body as {
     name: SeasonName;
     year: number;
+    groupId?: string;
     closesAt?: string;
     votingClosesAt?: string;
   };
 
-  const existing = await prisma.ratingSeason.findUnique({
-    where: { name_year: { name, year } },
-  });
-  if (existing) {
-    return NextResponse.json({ error: "Такой сезон уже существует" }, { status: 400 });
+  if (!Object.hasOwn(SEASON_LABELS, name) || !Number.isInteger(year) || year < 2000 || year > 2100) {
+    return NextResponse.json({ error: "Укажите название и год сезона" }, { status: 400 });
   }
-
-  await prisma.ratingSeason.updateMany({
-    where: { OR: [{ isActive: true }, { status: "OPEN" }] },
-    data: { isActive: false, status: "CLOSED", closedAt: new Date() },
-  });
-
-  // Новый сезон стартует с нулевых очков платформы; история — в PointLog прошлых сезонов
-  await prisma.playerProfile.updateMany({ data: { totalPoints: 0 } });
-
-  const season = await prisma.ratingSeason.create({
-    data: {
-      name,
-      year,
-      status: "OPEN",
-      isActive: true,
-      openedAt: new Date(),
+  try {
+    const season = await beginSeason({
+      name, year, groupId: typeof groupId === "string" ? groupId : undefined,
       closesAt: closesAt ? parseAppDateTime(closesAt) : null,
       votingClosesAt: votingClosesAt ? parseAppDateTime(votingClosesAt) : null,
-    },
-  });
-
-  return NextResponse.json({ season });
+    });
+    const notices = await sendSeasonVoteNotices(season, { opening: true }).catch(() => null);
+    return NextResponse.json({ season, notices });
+  } catch (e) {
+    return NextResponse.json({ error: e instanceof Error ? e.message : "Не удалось начать сезон" }, { status: 409 });
+  }
 }
 
 async function putHandler(request: NextRequest) {
@@ -118,6 +118,49 @@ async function putHandler(request: NextRequest) {
   const body = await request.json();
   const { seasonId, targetId, score, mechanics, macro, vibe, action, closesAt, votingClosesAt } =
     body;
+
+  if (action === "linkVotingGroup") {
+    await requireAdmin();
+    const { groupId } = body;
+    if (typeof seasonId !== "string" || typeof groupId !== "string" ||
+      !await prisma.studentGroup.findUnique({ where: { id: groupId }, select: { id: true } })) {
+      return NextResponse.json({ error: "Выберите сезон и группу" }, { status: 400 });
+    }
+
+    const season = await prisma.$transaction(async tx => {
+      const { count } = await tx.ratingSeason.updateMany({
+        where: {
+          id: seasonId, isActive: true, status: "OPEN", finalizedAt: null, votingGroupId: null,
+          OR: [{ votingClosesAt: null }, { votingClosesAt: { gt: new Date() } }],
+        },
+        data: { votingGroupId: groupId },
+      });
+      return count ? addGroupMembersToOpenVote(tx, seasonId) : null;
+    });
+    if (!season) {
+      return NextResponse.json({ error: "Группу можно выбрать только для открытого голосования без группы" }, { status: 409 });
+    }
+    return NextResponse.json({ season });
+  }
+
+  if (body.action === "addLateVoter" || body.action === "closeLateVote") {
+    await requireAdmin();
+    if (typeof body.seasonId !== "string" || typeof body.targetId !== "string") {
+      return NextResponse.json({ error: "Выберите сезон и игрока" }, { status: 400 });
+    }
+    try {
+      if (body.action === "closeLateVote") {
+        await closeLateSeasonVote(body.seasonId, { targetId: body.targetId });
+        return NextResponse.json({ ok: true });
+      }
+      const updated = await addLateSeasonVoter(body.seasonId, body.targetId);
+      const notices = await sendSeasonVoteNotices(updated, { targetId: body.targetId }).catch(() => null);
+      return NextResponse.json({ ok: true, notices });
+    } catch (error) {
+      return NextResponse.json({ error: error instanceof Error ? error.message : "Не удалось обновить голосование" }, { status: 409 });
+    }
+  }
+
 
   if (action === "resetPower") {
     await requireAdmin();
@@ -127,6 +170,9 @@ async function putHandler(request: NextRequest) {
 
   if (action === "recalcStrength") {
     await requireAdmin();
+    if (seasonId && !await prisma.ratingSeason.findFirst({ where: { id: seasonId, isActive: true }, select: { id: true } })) {
+      return NextResponse.json({ error: "Силу можно пересчитать только для текущего сезона" }, { status: 409 });
+    }
     const n = await recalculateAllPlayerStrengths(seasonId ?? null);
     return NextResponse.json({ ok: true, recalculated: n });
   }
@@ -156,10 +202,27 @@ async function putHandler(request: NextRequest) {
     }
   }
 
-  if (action === "close") {
+  if (action === "close" || action === "previewClose") {
     await requireAdmin();
-    const season = await finalizeSeason(seasonId);
-    return NextResponse.json({ season });
+    if (typeof seasonId !== "string" || !seasonId) return NextResponse.json({ error: "Не указан сезон" }, { status: 400 });
+    try {
+      if (action === "previewClose") return NextResponse.json(await previewSeasonFinalization(seasonId));
+      const season = await finalizeSeason(seasonId);
+      return NextResponse.json({ season });
+    } catch (e) {
+      return NextResponse.json({ error: e instanceof Error ? e.message : "Не удалось завершить сезон" }, { status: 409 });
+    }
+  }
+
+  if (["open", "continue", "activate", "delete", "closeVoting", "setDeadline", "setDeadlines", "setParticipants"].includes(action) &&
+    typeof seasonId === "string") {
+    await requireAdmin();
+    const target = await prisma.ratingSeason.findUnique({ where: { id: seasonId }, select: { finalizedAt: true, isActive: true } });
+    if (target?.finalizedAt) return NextResponse.json({ error: "Итоги этого сезона уже зафиксированы" }, { status: 409 });
+    if (["open", "continue", "activate"].includes(action) &&
+      await prisma.ratingSeason.count({ where: { isActive: true, id: { not: seasonId } } })) {
+      return NextResponse.json({ error: "Сначала завершите текущий сезон" }, { status: 409 });
+    }
   }
 
   if (action === "open" || action === "continue") {
@@ -245,11 +308,12 @@ async function putHandler(request: NextRequest) {
       where: { id: { in: wanted }, role: "STUDENT" },
       select: { id: true },
     });
-    const season = await prisma.ratingSeason.update({
-      where: { id: seasonId },
+    const updated = await prisma.ratingSeason.updateMany({
+      where: { id: seasonId, skillVotingVersion: 1, isActive: true },
       data: { participantIds: JSON.stringify(valid.map((u) => u.id)) },
     });
-    return NextResponse.json({ season, participants: valid.length });
+    if (!updated.count) return NextResponse.json({ error: "Список нового голосования фиксируется при старте сезона" }, { status: 409 });
+    return NextResponse.json({ participants: valid.length });
   }
 
   if (action === "delete") {
@@ -266,8 +330,10 @@ async function putHandler(request: NextRequest) {
     return NextResponse.json({ deleted: true, seasonId });
   }
 
-  const season = await prisma.ratingSeason.findUnique({ where: { id: seasonId } });
-  if (!season || season.status !== "OPEN") {
+  const season = typeof seasonId === "string" ? await getVotingSeason(seasonId) : null;
+  const individual = action === "individualRating";
+  if (individual) await requireAdmin();
+  if (!season?.isActive) {
     return NextResponse.json({ error: "Голосование закрыто" }, { status: 400 });
   }
 
@@ -276,11 +342,43 @@ async function putHandler(request: NextRequest) {
   }
   // Голосуют и получают оценки только участники этого голосования (ученики из списка и тренер)
   const players = new Set(await seasonPlayerIds(season));
-  if (!players.has(user.id)) {
+  if (!players.has(user.id) && !(season.skillVotingVersion === 2 && user.role === "ADMIN")) {
     return NextResponse.json({ error: "Вы не участвуете в этом голосовании" }, { status: 403 });
   }
-  if (typeof targetId !== "string" || !players.has(targetId)) {
+  if (typeof targetId !== "string" || (!individual && !openVoteTargets(season, [...players]).includes(targetId))) {
     return NextResponse.json({ error: "Этого игрока нет в голосовании" }, { status: 400 });
+  }
+  if (individual && (season.skillVotingVersion !== 2 || players.has(targetId) ||
+    !(await prisma.user.findFirst({ where: { id: targetId, role: "STUDENT", profile: { isNot: null } }, select: { id: true } })))) {
+    return NextResponse.json({ error: "Выберите ученика с профилем вне сезонного голосования" }, { status: 400 });
+  }
+
+  if (season.skillVotingVersion === 2) {
+    const aspects = parseAspectScores(body.aspects);
+    if (!aspects || !TILT_VALUES.has(vibe)) {
+      return NextResponse.json({ error: "Ответьте на все шесть вопросов и отметьте тильт" }, { status: 400 });
+    }
+    const ballot = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "RatingSeason" WHERE id = ${season.id} FOR UPDATE`;
+      const current = await tx.ratingSeason.findUnique({ where: { id: season.id } });
+      if (!current?.isActive) return null;
+      const currentIds = parseParticipantIds(current.participantIds);
+      if (user.role !== "ADMIN" && !currentIds.includes(user.id)) return null;
+      if (individual ? currentIds.includes(targetId) : !openVoteTargets(current, currentIds).includes(targetId)) return null;
+      const data = { score: aspectBallotScore(aspects), aspectScores: aspects };
+      const rating = await tx.peerRating.upsert({
+        where: { seasonId_raterId_targetId: { seasonId: season.id, raterId: user.id, targetId } },
+        create: { ...data, seasonId: season.id, raterId: user.id, targetId }, update: data,
+      });
+      const vibeVote = await tx.vibeVote.upsert({
+        where: { seasonId_voterId_targetId: { seasonId: season.id, voterId: user.id, targetId } },
+        create: { seasonId: season.id, voterId: user.id, targetId, value: vibe as VibeValue },
+        update: { value: vibe as VibeValue },
+      });
+      const profile = individual ? await refreshPlayerStrength(targetId, season.id, tx, true) : null;
+      return { rating, vibeVote, finalRating: profile?.finalRating };
+    });
+    return ballot ? NextResponse.json(ballot) : NextResponse.json({ error: "Голосование закрыто" }, { status: 409 });
   }
 
   // Тильт-голос

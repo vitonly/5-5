@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { confirmAction } from "@/components/ui/confirm";
 import { formatDuration } from "@/lib/replay";
+import { mvpWeights, type MvpRanking } from "@/lib/card-mvp";
 
 export type ReplaySummary = {
   gameNumber: number;
@@ -16,7 +17,28 @@ export type ReplaySummary = {
   matched: number;
   total: number;
   unmatched: string[];
+  mvpName?: string;
+  mvpIssues?: string[];
+  revision?: string;
+  mvpAwardSeries?: string;
+  mvpRows?: (MvpRanking[number] & {
+    id: string | null;
+    name: string;
+    team: "RADIANT" | "DIRE";
+    place: number;
+    winner: boolean;
+    awarded: boolean;
+    candidate: boolean;
+    kda: string;
+  })[];
 };
+
+const mvpColumns = [
+  ["heroDamage", "Урон по героям"], ["towerDamage", "Строения"], ["kda", "KDA"],
+  ["participation", "Участие"], ["allyHealing", "Лечение"], ["controlSeconds", "Контроль"],
+  ["visionSeconds", "Обзор"], ["saves", "Сейвы"],
+] as const;
+const formatMvpNumber = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format;
 
 type Phase = { game: number; kind: "upload"; pct: number } | { game: number; kind: "parse" } | null;
 
@@ -34,9 +56,28 @@ export function ReplayUploads({
   const inputRef = useRef<HTMLInputElement>(null);
   const [target, setTarget] = useState<number | null>(null);
   const [phase, setPhase] = useState<Phase>(null);
+  const [choosing, setChoosing] = useState(false);
 
   const byGame = new Map(replays.map((r) => [r.gameNumber, r]));
-  const busy = phase !== null;
+  const busy = phase !== null || choosing;
+
+  async function choose(replay: ReplaySummary, userId: string, name: string) {
+    if (!(await confirmAction(`Назначить ${name} MVP карты ${replay.gameNumber}?`))) return;
+    setChoosing(true);
+    try {
+      const response = await fetch("/api/matches/replay", {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId, gameNumber: replay.gameNumber, userId, revision: replay.revision }),
+      });
+      if (!response.ok) throw new Error((await response.json()).error || "Не удалось сохранить выбор");
+      toast.success(`MVP карты ${replay.gameNumber} — ${name}`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Не удалось сохранить выбор");
+    } finally {
+      setChoosing(false);
+      router.refresh();
+    }
+  }
 
   function pick(game: number) {
     setTarget(game);
@@ -141,6 +182,15 @@ export function ReplayUploads({
                     <span className={r.matched < r.total ? "text-[var(--warning-ink)]" : "text-[var(--text-3)]"}>
                       учеников найдено {r.matched}/{r.total}
                     </span>
+                    {r.mvpName && <span>MVP карты: {r.mvpName}</span>}
+                    {!r.mvpName && !r.mvpRows?.length && (
+                      <span className="text-[var(--text-3)]">Расчёт MVP для этой демки отсутствует</span>
+                    )}
+                    {!!r.mvpIssues?.length && (
+                      <span className="w-full text-[12px] text-[var(--warning-ink)]">
+                        {r.mvpIssues.join(", ")}
+                      </span>
+                    )}
                     {r.unmatched.length > 0 && (
                       <span className="w-full text-[12px] text-[var(--text-3)]">
                         Без Steam ID в профиле: {r.unmatched.join(", ")}
@@ -170,6 +220,54 @@ export function ReplayUploads({
                     </Button>
                   )}
                 </span>
+              )}
+              {!!r?.mvpRows?.length && (
+                <details className="min-w-0 basis-full py-2" open={r.mvpRows.some(row => row.candidate) || undefined}>
+                  <summary className="cursor-pointer font-semibold">
+                    {r.mvpRows.some(row => row.candidate) ? "Ничья за MVP · выберите игрока" : "Расчёт MVP по игрокам"}
+                  </summary>
+                  <p className="my-2 text-xs text-[var(--text-3)]">В каждой колонке сверху баллы, снизу статистика из демки.</p>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead><tr>
+                        <th scope="col" className="px-2 py-1">Место</th>
+                        <th scope="col" className="px-2 py-1">Игрок</th>
+                        <th scope="col" className="whitespace-nowrap px-2 py-1">Итог / 100</th>
+                        {mvpColumns.map(([key, label]) => (
+                          <th scope="col" key={key} className="whitespace-nowrap px-2 py-1">{label} / {mvpWeights[key]}</th>
+                        ))}
+                        <th scope="col" className="px-2 py-1">Награда</th>
+                      </tr></thead>
+                      <tbody>{r.mvpRows.map(row => (
+                        <tr key={row.accountId} className="border-t border-[var(--border-soft)] align-top">
+                          <td className="px-2 py-2">{row.place}</td>
+                          <th scope="row" className="whitespace-nowrap px-2 py-2">
+                            {row.name}{row.winner && " · MVP"}
+                            <span className="block font-normal text-[var(--text-3)]">{row.team === "RADIANT" ? "Свет" : "Тьма"}</span>
+                          </th>
+                          <td className="px-2 py-2 font-semibold">{formatMvpNumber(row.score)}</td>
+                          {mvpColumns.map(([key]) => (
+                            <td key={key} className="whitespace-nowrap px-2 py-2">
+                              {formatMvpNumber(row.contributions[key])}
+                              <span className="block text-[var(--text-3)]">
+                                {key === "participation" ? `${formatMvpNumber(row.values[key] * 100)}%`
+                                  : key === "kda" ? row.kda
+                                  : key === "controlSeconds" || key === "visionSeconds" ? `${formatMvpNumber(row.values[key])} с`
+                                  : formatMvpNumber(row.values[key])}
+                              </span>
+                            </td>
+                          ))}
+                          <td className="whitespace-nowrap px-2 py-2">
+                            {row.candidate && row.id ? (
+                              <Button size="sm" variant="outline" disabled={busy} onClick={() => choose(r, row.id!, row.name)}>Выбрать MVP</Button>
+                            ) : row.awarded ? <>+0,5 <span className="block text-[var(--text-3)]">{r.mvpAwardSeries || "Школьный зачёт"}</span></>
+                              : row.winner ? "Без начисления" : "—"}
+                          </td>
+                        </tr>
+                      ))}</tbody>
+                    </table>
+                  </div>
+                </details>
               )}
             </li>
           );

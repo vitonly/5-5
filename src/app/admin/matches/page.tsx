@@ -6,6 +6,8 @@ import { AdminMatchesClient } from "@/components/AdminMatchesClient";
 import type { ReplayData } from "@/lib/replay";
 import { AdminSeriesCard } from "@/components/match/AdminSeriesCard";
 import { getActiveSeries, getSeriesLeaderboard, seriesParticipantIds } from "@/lib/match-series";
+import { lobbyAutomationEnabled } from "@/lib/dota-lobby";
+import { displayName } from "@/lib/utils";
 
 export const metadata = { title: "Матчи · Админка" };
 
@@ -20,6 +22,7 @@ export default async function AdminMatchesPage() {
     prisma.matchSession.findMany({
       include: {
         games: true,
+        lobbyJobs: { select: { gameNumber: true, status: true, error: true, dotaMatchId: true }, orderBy: { gameNumber: "asc" } },
         series: { select: { name: true } },   // игра мини-сезона — подпишем её в карточке
         replays: {
           select: {
@@ -97,12 +100,41 @@ export default async function AdminMatchesPage() {
         sessions={sessions.map(({ replays, ...rest }) => ({
           ...rest,
           replays: replays.map((r) => {
-            const players = ((r.data as unknown as ReplayData)?.players ?? []) as ReplayData["players"];
+            const { players = [], mvp } = (r.data as unknown as ReplayData) ?? {};
+            const ranking = mvp?.ranking ?? [];
+            const mvpRows = ranking.flatMap(row => {
+              const player = players.find(p => p.accountId === row.accountId);
+              if (!player) return [];
+              const profile = player.userId
+                ? students.find(s => s.id === player.userId)
+                : students.find(s => player.accountId != null && s.profile?.steamAccountId === player.accountId);
+              const winner = Boolean(player.userId && player.userId === mvp?.winnerId);
+              return [{
+                ...row,
+                id: player.userId,
+                name: profile ? displayName(profile) : "Игрок без профиля",
+                team: player.team,
+                place: 1 + ranking.filter(other => other.score > row.score ||
+                  (other.score === row.score && other.values.participation > row.values.participation)).length,
+                winner,
+                awarded: winner && !!mvp?.awarded,
+                candidate: Boolean(!mvp?.winnerId && player.userId && mvp?.tiedUserIds?.includes(player.userId)),
+                kda: `${player.kills}/${player.deaths}/${player.assists}`,
+              }];
+            });
             return {
               gameNumber: r.gameNumber,
               durationSec: r.durationSec,
               radiantScore: r.radiantScore,
               direScore: r.direScore,
+              mvpName: (() => {
+                if (!mvp || mvpRows.some(row => row.candidate)) return undefined;
+                return mvpRows.find(row => row.winner)?.name ?? "недостаточно данных";
+              })(),
+              mvpRows,
+              mvpAwardSeries: rest.series?.name,
+              mvpIssues: mvp?.issues,
+              revision: mvp?.revision,
               matched: players.filter((p) => p.userId).length,
               total: players.length,
               unmatched: players.filter((p) => !p.userId).map((p) => p.name ?? "без ника"),
@@ -112,6 +144,7 @@ export default async function AdminMatchesPage() {
         students={students}
         coachId={coach.id}
         activeSeries={activeSeries}
+        steamLobbyEnabled={lobbyAutomationEnabled()}
       />
     </div>
   );

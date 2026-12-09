@@ -164,6 +164,7 @@ export function CardFrame({
 
   return (
     <svg
+      data-profile-skin={design.skinId}
       viewBox={`0 0 ${CARD_WIDTH} ${CARD_HEIGHT}`}
       width={size}
       height={Math.round((size * CARD_HEIGHT) / CARD_WIDTH)}
@@ -286,6 +287,10 @@ export function CardFrame({
           </g>
         )}
 
+        <g className="profile-skin-foil" aria-hidden="true">
+          <path d="M-80 300 L180 -25 H234 L-35 320Z" fill={design.accentAlt} />
+          <path d="M-40 320 L224 -25 H236 L-28 320Z" fill={design.text} />
+        </g>
         {/* Shine line top */}
         <path
           d="M20 22 L130 22 L140 14 L150 22 L260 22"

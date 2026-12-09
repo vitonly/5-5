@@ -15,7 +15,10 @@ import {
   type InlineKeyboard,
 } from "@/lib/telegram";
 import type { TeamAssignment } from "@/lib/match-lineup";
+import { canOpenPredictions, openPredictions } from "@/lib/match-predictions";
 import { matchLabel } from "@/lib/match-series";
+import { parseParticipantIds } from "@/lib/season-participant-ids";
+import { parseAspectScores } from "@/lib/rating-aspects";
 
 const OPEN_SLOTS = 10;
 
@@ -356,6 +359,10 @@ export async function confirmLineups(sessionId: string, opts: { singleGame?: boo
   });
 
   await notifyBothLineupsConfirmed(sessionId);
+  if (canOpenPredictions(updated)) {
+    const predictions = await openPredictions(sessionId);
+    updated.predictionsOpen = predictions.session.predictionsOpen;
+  }
   return updated;
 }
 
@@ -388,6 +395,10 @@ export async function confirmLineupsGame2(sessionId: string) {
   });
 
   await notifyTeamsFormedGame2(sessionId);
+  if (canOpenPredictions(updated)) {
+    const predictions = await openPredictions(sessionId);
+    updated.predictionsOpen = predictions.session.predictionsOpen;
+  }
   return updated;
 }
 
@@ -547,7 +558,9 @@ async function assertEditableOpenSession(sessionId: string) {
   return { session };
 }
 
-export async function rsvpJoin(userId: string, sessionId: string): Promise<SignupActionResult> {
+export async function rsvpJoin(
+  userId: string, sessionId: string, onSaved?: (message: string) => Promise<void>
+): Promise<SignupActionResult> {
   try {
     const outcome = await prisma.$transaction(
       async (tx) => {
@@ -573,6 +586,21 @@ export async function rsvpJoin(userId: string, sessionId: string): Promise<Signu
         }
         if (rsvp.status === "REMOVED") {
           return { kind: "err" as const, alert: "Вас сняли с этой сессии" };
+        }
+        if (!session.seriesId) {
+          const season = await tx.ratingSeason.findFirst({ where: { isActive: true, skillVotingVersion: 2 } });
+          if (season && !parseParticipantIds(season.participantIds).includes(userId)) {
+            const user = await tx.user.findUnique({ where: { id: userId }, select: { role: true } });
+            if (user?.role === "STUDENT") {
+              const ratings = await tx.peerRating.findMany({
+                where: { seasonId: season.id, targetId: userId, rater: { role: "ADMIN" } },
+                select: { aspectScores: true },
+              });
+              if (!ratings.some(row => parseAspectScores(row.aspectScores))) {
+                return { kind: "err" as const, alert: "Для первой записи на 5×5 в этом сезоне нужна личная оценка тренера" };
+              }
+            }
+          }
         }
 
         const other = await tx.matchRsvp.findFirst({
@@ -631,6 +659,9 @@ export async function rsvpJoin(userId: string, sessionId: string): Promise<Signu
     if (outcome.kind === "err") {
       return { ok: false, alert: outcome.alert };
     }
+    await onSaved?.(outcome.kind === "joined"
+      ? `Вы в составе: ${outcome.slot}/${OPEN_SLOTS}`
+      : `Вы в очереди: #${outcome.queuePos}`);
 
     const session = await prisma.matchSession.findUnique({ where: { id: sessionId } });
     if (!session) return { ok: false, alert: "Сессия не найдена" };
@@ -774,7 +805,8 @@ async function afterRosterChange(sessionId: string, promotedUserId?: string) {
 
 export async function rsvpDecline(
   userId: string,
-  sessionId: string
+  sessionId: string,
+  onSaved?: (message: string) => Promise<void>
 ): Promise<SignupActionResult> {
   const gate = await assertEditableOpenSession(sessionId);
   if ("error" in gate && gate.error) {
@@ -801,6 +833,7 @@ export async function rsvpDecline(
     where: { id: rsvp.id },
     data: { status: "DECLINED", respondedAt: new Date() },
   });
+  await onSaved?.("Отказ принят");
 
   const session = gate.session!;
   const chatId = rsvp.tgChatId || notifyChatId(rsvp.user);
@@ -1031,13 +1064,18 @@ export async function handleMatchSignupCallback(opts: {
     });
   }
 
+  let answered = false;
+  const acknowledge = async (message: string) => {
+    answered = await answerCallbackQuery(opts.callbackQueryId, message);
+  };
   const result =
     choice === "y"
-      ? await rsvpJoin(user.id, sessionId)
+      ? await rsvpJoin(user.id, sessionId, acknowledge)
       : choice === "n"
-        ? await rsvpDecline(user.id, sessionId)
+        ? await rsvpDecline(user.id, sessionId, acknowledge)
         : { ok: false, alert: "Неизвестное действие" };
 
+  if (answered) return;
   await answerCallbackQuery(
     opts.callbackQueryId,
     result.alert || result.toast || (result.ok ? "Ок" : "Ошибка"),
