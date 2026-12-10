@@ -2,7 +2,7 @@
 
 import * as Tabs from "@radix-ui/react-tabs";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Suspense } from "react";
+import { Suspense, useRef } from "react";
 import { SlidingPill } from "@/components/fx/SlidingPill";
 
 export type ProfileTab = { id: string; label: string; content: React.ReactNode };
@@ -17,7 +17,19 @@ function ProfileTabsInner({ tabs, initial }: { tabs: ProfileTab[]; initial?: str
   const searchParams = useSearchParams();
   const value = resolveTab(tabs, searchParams.get("tab") ?? initial);
 
+  const root = useRef<HTMLDivElement>(null);
+
   function onChange(v: string) {
+    // Новая вкладка может быть короче. Чтобы страница не прыгала вверх и вкладки не уезжали из-под пальца,
+    // оставляем блоку ровно столько высоты, сколько нужно, чтобы прокрутка осталась на месте
+    const el = root.current;
+    if (el) {
+      const belowScreen = Math.max(
+        0,
+        document.documentElement.scrollHeight - window.scrollY - window.innerHeight
+      );
+      el.style.minHeight = `${Math.max(0, el.offsetHeight - belowScreen)}px`;
+    }
     const params = new URLSearchParams(searchParams.toString());
     if (v === tabs[0]?.id) params.delete("tab");
     else params.set("tab", v);
@@ -27,7 +39,7 @@ function ProfileTabsInner({ tabs, initial }: { tabs: ProfileTab[]; initial?: str
   }
 
   return (
-    <Tabs.Root value={value} onValueChange={onChange}>
+    <Tabs.Root ref={root} value={value} onValueChange={onChange}>
       <div className="sticky top-[97px] z-30 -mx-4 bg-[var(--bg)]/90 px-4 py-2 backdrop-blur-md min-[720px]:static min-[720px]:mx-0 min-[720px]:bg-transparent min-[720px]:px-0 min-[720px]:py-0 min-[720px]:backdrop-blur-none">
         <Tabs.List
           aria-label="Разделы профиля"

@@ -185,9 +185,10 @@ export async function Navbar() {
             />
             <span className="truncate font-display text-[15px] font-bold tracking-[-0.01em] text-[var(--text)] min-[720px]:text-[17px]">
               СТАРТ<span className="text-[var(--points)]">+</span>
-              <span className="ml-1.5 hidden font-sans text-[13px] font-medium tracking-normal text-[var(--text-3)] min-[1200px]:inline">
-                dota 2 education
-              </span>
+            </span>
+            {/* подпись — отдельным блоком, чтобы стояла по середине высоты названия, а не по нижней линии */}
+            <span className="-ml-1 hidden shrink-0 text-[13px] font-medium leading-none text-[var(--text-3)] min-[1200px]:inline">
+              dota 2 education
             </span>
           </Link>
 

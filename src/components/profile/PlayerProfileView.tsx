@@ -277,13 +277,10 @@ export async function PlayerProfileView({
               expectedVotes={expectedVotes}
             />
           )}
+          {/* Матчи — внизу обзора (отдельной вкладки «Матчи» больше нет) */}
+          <MatchHistory entries={matchHistory} title="Последние матчи 5v5" limit={5} />
         </>
       ),
-    },
-    {
-      id: "matches",
-      label: "Матчи",
-      content: <MatchHistory entries={matchHistory} title={isOwn ? "Мои матчи 5v5" : "История матчей 5v5"} />,
     },
     {
       id: "heroes",
@@ -366,7 +363,6 @@ export async function PlayerProfileView({
             >
               <PlayerCard user={user} profile={profile} size={220} hideName />
             </TiltCard>
-            <p className="mt-2 text-center text-[11px] text-[var(--text-3)]">Нажми — перевернётся</p>
             <MotionChip className="mt-2 h-7 px-2 text-[11px]" />
           </div>
 
