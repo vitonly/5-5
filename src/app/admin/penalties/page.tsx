@@ -17,7 +17,7 @@ export default async function AdminPenaltiesPage() {
 
   return (
     <div>
-      <PageHeader eyebrow="Панель тренера" title="Штрафы и бонусы" description="Ручная корректировка очков с указанием причины." />
+      <PageHeader eyebrow="Панель тренера" title="Штрафы и бонусы" />
       <AdminPenaltiesClient penalties={penalties} students={students} activeSeries={activeSeries ? { id: activeSeries.id, name: activeSeries.name } : null} />
     </div>
   );

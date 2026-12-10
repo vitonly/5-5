@@ -32,7 +32,7 @@ export default async function AdminSeasonsPage() {
 
   return (
     <div>
-      <PageHeader eyebrow="Панель тренера" title="Сезоны" description="Голосование за силу и тильт, дедлайны и закрытие сезона." />
+      <PageHeader eyebrow="Панель тренера" title="Сезоны" />
       <AdminSeasonsClient seasons={seasons} students={students} groups={groups} adminId={admin.id} />
     </div>
   );

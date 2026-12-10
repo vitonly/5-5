@@ -104,7 +104,7 @@ export function RankMedalPicker({
       )}
 
       {medal === 0 && (
-        <p className="text-xs text-[var(--text-3)]">Выберите медаль — от неё считается рейтинг силы.</p>
+        <p className="text-xs text-[var(--text-3)]">Выберите медаль.</p>
       )}
     </div>
   );

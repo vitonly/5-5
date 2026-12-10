@@ -1,5 +1,6 @@
 "use client";
 
+import { Hint } from "@/components/ui/hint";
 import { useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PlayerLink } from "@/components/PlayerLink";
@@ -92,27 +93,21 @@ export function RatingBreakdown({
       </CardHeader>
       {open && (
         <CardContent className="space-y-4 border-t border-[var(--border-soft)] pt-4 text-sm">
-          <p className="text-[13px] text-[var(--text-3)]">
-            Виден только тебе и тренеру. Итог = РангБаза (1–65) + SkillMod (0…+30) + TiltMod (−5…+5).
-            {seasonLabel && (
-              <>
-                {" "}
-                Сезон оценок: <b className="text-[var(--text-2)]">{seasonLabel}</b>.
-              </>
-            )}
-          </p>
+          {seasonLabel && (
+            <p className="text-[13px] text-[var(--text-3)]">
+              Сезон оценок: <b className="text-[var(--text-2)]">{seasonLabel}</b>
+            </p>
+          )}
 
           {expectedVotes > 0 && (
             <div className="rounded-[var(--radius-control)] border border-[var(--border)] bg-[var(--control)] px-3 py-2 text-sm text-[var(--text-2)]">
               <p>
-                <b className="text-[var(--text)]">Сам оценил других:</b> скилл {givenSkill}/
+                <b className="text-[var(--text)]">Сам оценил других:</b>{" "}
+                <Hint>Это не то же самое, что список ниже: ниже — кто оценил этого игрока.</Hint> скилл {givenSkill}/
                 {expectedVotes}, вайб {givenVibe}/{expectedVotes}
                 {Math.min(givenSkill, givenVibe) < expectedVotes && (
                   <span className="ml-2 text-[var(--danger)]">голосование не завершено</span>
                 )}
-              </p>
-              <p className="mt-1 text-xs text-[var(--text-3)]">
-                Это не то же самое, что список ниже: ниже — кто оценил <b>этого</b> игрока.
               </p>
             </div>
           )}
@@ -121,8 +116,9 @@ export function RatingBreakdown({
             <Bar label="Ранг доты" value={rankBase} bar={rankBar} />
             <Bar label="Скилл" value={`+${skillMod}`} bar={skillBar} />
             <div className="flex items-center justify-between gap-3">
-              <span className="font-mono-num text-[12px] uppercase tracking-wider text-[var(--text-3)]">
+              <span className="flex items-center gap-2 font-mono-num text-[12px] uppercase tracking-wider text-[var(--text-3)]">
                 Эмоциональная устойчивость
+                <Hint>Не подвержен тильту даёт минус (до −5), подвержен — плюс (до +5).</Hint>
               </span>
               <span
                 className={`inline-flex min-w-[2.75rem] items-center justify-center rounded-[var(--radius-control)] border px-2.5 py-1 font-mono-num text-sm font-bold ${
@@ -136,12 +132,13 @@ export function RatingBreakdown({
                 {vibeMod > 0 ? `+${vibeMod}` : String(vibeMod)}
               </span>
             </div>
-            <p className="text-xs text-[var(--text-3)]">
-              Не подвержен тильту даёт минус (до −5), подвержен — плюс (до +5).
-            </p>
-            <p className="pt-1 font-display text-lg font-bold text-[var(--power)]">
-              Итог: {profile.finalRating}
-            </p>
+            <div className="flex items-center gap-2 pt-1">
+              <p className="font-display text-lg font-bold text-[var(--power)]">Итог: {profile.finalRating}</p>
+              <Hint label="Как считается итог">
+                <p>Виден только тебе и тренеру.</p>
+                <p>Итог = РангБаза (1–65) + SkillMod (0…+30) + TiltMod (−5…+5).</p>
+              </Hint>
+            </div>
           </div>
 
           <div>

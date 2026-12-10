@@ -1,5 +1,6 @@
 "use client";
 
+import { Hint } from "@/components/ui/hint";
 import { toast } from "@/components/ui/toast";
 import { parsePowerSnapshot } from "@/lib/match-power-snapshot";
 import { RecipientPicker, useRecipients } from "@/components/RecipientPicker";
@@ -795,7 +796,6 @@ export function AdminMatchesClient({
       <CollapsibleCard
         variant="create"
         title="Новый 5v5"
-        description="Открытая запись через Telegram или свой состав вручную"
         defaultOpen={!sessions.some((x) => x.status !== "COMPLETED")}
       >
         <div className="space-y-4">
@@ -1159,13 +1159,15 @@ export function AdminMatchesClient({
 
               {isEditing ? (
                 <div className="space-y-4">
-                  <p className="font-display text-base font-semibold text-[var(--text)]">
-                    Редактирование состава на игру №{editingGame}
-                  </p>
-                  <p className="text-sm text-[var(--text-3)]">
-                    Перетащите игрока на другую роль или в другую команду — места поменяются.
-                    Можно и выбрать из списка.
-                  </p>
+                  <div className="flex items-center gap-2">
+                    <p className="font-display text-base font-semibold text-[var(--text)]">
+                      Редактирование состава на игру №{editingGame}
+                    </p>
+                    <Hint>
+                      Перетащите игрока на другую роль или в другую команду — места поменяются.
+                      Можно и выбрать из списка.
+                    </Hint>
+                  </div>
                   <DraggableLineupEditor
                     radiantTitle={radiantName}
                     direTitle={direName}
@@ -1228,8 +1230,11 @@ export function AdminMatchesClient({
                     </p>
                     {powerFrozen && session.status !== "COMPLETED" && (
                       <p className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-3)]">
-                        🔒 Сила зафиксирована при сборке составов — до конца игр она не меняется,
-                        даже если ученик поменяет ранг или получит новые оценки.
+                        🔒 Сила зафиксирована
+                        <Hint>
+                          Сила зафиксирована при сборке составов — до конца игр она не меняется,
+                          даже если ученик поменяет ранг или получит новые оценки.
+                        </Hint>
                         {beforeStart && (
                           <Button
                             size="sm"
@@ -1282,13 +1287,13 @@ export function AdminMatchesClient({
                     >
                       Отменить / завершить без игр
                     </Button>
+                    {!hasGame2 && (
+                      <Hint label="Одна игра или две">
+                        Одна игра — утвердите 1-й состав. Две игры — сначала соберите состав на 2-ю,
+                        тогда игрокам уйдёт одно сообщение с обоими составами.
+                      </Hint>
+                    )}
                   </div>
-                  {!hasGame2 && (
-                    <p className="text-xs text-[var(--text-3)]">
-                      Одна игра — утвердите 1-й состав. Две игры — сначала соберите состав на 2-ю,
-                      тогда игрокам уйдёт одно сообщение с обоими составами.
-                    </p>
-                  )}
                 </div>
               )}
 
@@ -1341,11 +1346,14 @@ export function AdminMatchesClient({
                     </p>
                     {session.status !== "COMPLETED" && (
                       <>
-                        <p className="text-xs text-[var(--text-3)]">
-                          Пересборка с учётом позиций, ролей и баланса силы. Победа в
-                          обеих играх за день: +2 за вторую подряд + 0/0.1/0.2/0.5 за
-                          роль.
-                        </p>
+                        <div className="flex items-center gap-2 text-xs text-[var(--text-3)]">
+                          Пересборка 2-го состава
+                          <Hint>
+                            Пересборка с учётом позиций, ролей и баланса силы. Победа в
+                            обеих играх за день: +2 за вторую подряд + 0/0.1/0.2/0.5 за
+                            роль.
+                          </Hint>
+                        </div>
                         <div className="space-y-2">
                           {intensityControl()}
                           <div className="flex flex-wrap items-center gap-2">

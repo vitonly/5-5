@@ -22,7 +22,7 @@ export default async function AdminHomeworkPage() {
 
   return (
     <div>
-      <PageHeader eyebrow="Панель тренера" title="Домашние задания" description="Выдавайте задания и проверяйте работы учеников." />
+      <PageHeader eyebrow="Панель тренера" title="Домашние задания" />
       <AdminHomeworkClient homeworks={homeworks} students={students} materials={materials} />
     </div>
   );

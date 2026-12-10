@@ -51,7 +51,7 @@ const TOC = [
 export default function RulesPage() {
   return (
     <div className="mx-auto max-w-2xl">
-      <PageHeader eyebrow="СТАРТ+" title="Правила" description="Как проходят 5v5, как считается сила игрока и за что начисляются очки." />
+      <PageHeader eyebrow="СТАРТ+" title="Правила" />
 
       <nav aria-label="Разделы правил" className="mb-6 flex flex-wrap gap-1.5">
         {TOC.map(([id, label]) => (

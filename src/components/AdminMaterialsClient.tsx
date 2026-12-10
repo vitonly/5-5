@@ -154,7 +154,6 @@ export function AdminMaterialsClient({ materials }: { materials: LearningMateria
       <CollapsibleCard
         variant="create"
         title={editingId ? "Редактировать материал" : "Добавить материал"}
-        description="Видео с YouTube, Twitch-канал или статья"
         open={formOpen || Boolean(editingId)}
         onOpenChange={(v) => {
           setFormOpen(v);

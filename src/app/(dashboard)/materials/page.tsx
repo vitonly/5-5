@@ -28,7 +28,7 @@ export default async function MaterialsPage() {
 
   return (
     <div>
-      <PageHeader eyebrow="Учёба" title="Материалы" description="Эфиры тренеров, свежие видео и статьи. Фильтруйте по своей позиции." />
+      <PageHeader eyebrow="Учёба" title="Материалы" />
       <MaterialsClient
         materials={materials}
         liveLogins={[]}

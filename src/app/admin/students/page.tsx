@@ -13,7 +13,7 @@ export default async function AdminStudentsPage() {
 
   return (
     <div>
-      <PageHeader eyebrow="Панель тренера" title="Ученики" description="Профили, доступы для входа, роли и Telegram." />
+      <PageHeader eyebrow="Панель тренера" title="Ученики" />
       <AdminStudentsClient students={students} />
     </div>
   );

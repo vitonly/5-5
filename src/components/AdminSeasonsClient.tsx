@@ -1,5 +1,6 @@
 "use client";
 
+import { Hint } from "@/components/ui/hint";
 import { toast } from "@/components/ui/toast";
 import Link from "next/link";
 import { confirmAction } from "@/components/ui/confirm";
@@ -355,7 +356,7 @@ export function AdminSeasonsClient({
       <CollapsibleCard
         variant="create"
         title="Открыть новый сезон"
-        description="Выберите группу. Её ученикам откроется голосование и придёт сообщение в Telegram."
+        hint="Выберите группу. Её ученикам откроется голосование и придёт сообщение в Telegram."
         defaultOpen={!seasons.some((x) => x.isActive)}
       >
         <div className="flex flex-wrap items-end gap-4">
@@ -385,13 +386,15 @@ export function AdminSeasonsClient({
             </select>
           </label>
           <div>
-            <Label>Дедлайн голосования</Label>
+            <div className="mb-1.5 flex items-center gap-2">
+              <Label className="mb-0">Дедлайн голосования</Label>
+              <Hint>По умолчанию голосование открывается на семь суток</Hint>
+            </div>
             <Input
               type="datetime-local"
               value={votingClosesAt}
               onChange={(e) => setVotingClosesAt(e.target.value)}
             />
-            <p className="mt-1 text-xs text-[var(--text-3)]">По умолчанию голосование открывается на семь суток</p>
           </div>
           <div>
             <Label>Плановая дата конца сезона</Label>
@@ -409,7 +412,7 @@ export function AdminSeasonsClient({
       </CollapsibleCard>
 
       {active && (
-        <CollapsibleCard title="Новый игрок в сезоне" description="Голосование группы или личная оценка тренера">
+        <CollapsibleCard title="Новый игрок в сезоне">
           <div className="mb-4 space-y-3">
             <h3 className="font-semibold">Голосование группы</h3>
             <p className="text-sm">Добавьте ученика в группу сезона на странице <Link href="/admin/groups" className="underline">«Группы»</Link>.
@@ -444,7 +447,7 @@ export function AdminSeasonsClient({
         </CollapsibleCard>
       )}
 
-      <CollapsibleCard title="Изображение для Telegram" description="Вложение для напоминания или итогов сезона">
+      <CollapsibleCard title="Изображение для Telegram">
         <Label htmlFor="season-notice-photo">PNG или JPEG до 8 МБ</Label>
         <Input id="season-notice-photo" type="file" accept="image/png,image/jpeg"
           onChange={event => setNoticePhoto(event.target.files?.[0])} />
@@ -505,11 +508,11 @@ export function AdminSeasonsClient({
                       не доголосовали: {incomplete.length}
                     </span>
                   </>
-                )}
-              </p>
-              <p className="text-xs text-[var(--text-3)]">
-                В списке ниже «оценил» — сколько ученик сам поставил другим. «Получил» — сколько
-                оценок пришло ему (это видно в профиле как «кто оценил вас»).
+                )}{" "}
+                <Hint label="Что значит «оценил» и «получил»">
+                  <p>«Оценил» — сколько ученик сам поставил другим.</p>
+                  <p>«Получил» — сколько оценок пришло ему (это видно в профиле как «кто оценил вас»).</p>
+                </Hint>
               </p>
               </>
             }

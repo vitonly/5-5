@@ -1,5 +1,6 @@
 "use client";
 
+import { Hint } from "@/components/ui/hint";
 import { useEffect, useRef, useState } from "react";
 import { CalendarDays, Pencil, Trash2, Users, X } from "lucide-react";
 import { toast } from "@/components/ui/toast";
@@ -215,7 +216,10 @@ export function AdminGroupsClient() {
           <CardContent className="space-y-5 p-4 sm:p-6">
             <ScheduleEditor slots={g.schedule ?? []} onChange={(next) => setSchedule(g.id, next)} />
             <div>
-            <p className="mb-3 text-xs text-[var(--text-3)]">Нажмите на имя, чтобы добавить участника в группу или убрать.</p>
+            <div className="mb-3 flex items-center gap-2">
+              <p className="text-xs font-semibold uppercase tracking-wide text-[var(--text-3)]">Участники</p>
+              <Hint>Нажмите на имя, чтобы добавить участника в группу или убрать.</Hint>
+            </div>
             <div className="flex flex-wrap gap-2">
               {students.map((s) => {
                 const on = g.memberIds.includes(s.id);

@@ -1,5 +1,6 @@
 "use client";
 
+import { Hint } from "@/components/ui/hint";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Check, X } from "lucide-react";
@@ -49,9 +50,12 @@ export function PredictionPanel({
       className="mx-4 mb-5 rounded-[var(--radius-card)] border border-[var(--border-soft)] bg-[var(--surface-muted)] p-4 min-[720px]:mx-6"
     >
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h3 id={`pred-${sessionId}`} className="font-display text-[15px] font-semibold">
-          Прогноз на матч
-        </h3>
+        <div className="flex items-center gap-2">
+          <h3 id={`pred-${sessionId}`} className="font-display text-[15px] font-semibold">
+            Прогноз на матч
+          </h3>
+          {view.open && canVote && <Hint>Можно проголосовать и в Telegram — бот присылает кнопки.</Hint>}
+        </div>
         <p className="text-[12px] text-[var(--text-3)]">
           {view.open
             ? canVote
@@ -119,9 +123,6 @@ export function PredictionPanel({
           );
         })}
       </div>
-      {view.open && canVote && (
-        <p className="mt-3 text-[12px] text-[var(--text-3)]">Можно проголосовать и в Telegram — бот присылает кнопки.</p>
-      )}
       {view.closed && view.dayCorrectTotal > 0 && (
         <div className="mt-3 rounded-[var(--radius-control)] bg-[var(--surface)] px-3 py-2">
           <p className="text-[12px] font-semibold uppercase tracking-[0.04em] text-[var(--text-3)]">

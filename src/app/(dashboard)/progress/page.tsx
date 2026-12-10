@@ -1,3 +1,4 @@
+import { Hint } from "@/components/ui/hint";
 import { getSessionUser } from "@/lib/session";
 import { ProgressClient } from "@/components/ProgressClient";
 import { WeeklyReplayReviews } from "@/components/WeeklyReplayReviews";
@@ -24,10 +25,13 @@ export default async function ProgressPage() {
 
   return (
     <div>
-      <h1 className="mb-2">Мой прогресс</h1>
-      <p className="mb-6 text-sm text-[var(--text-3)]">
-        Игры загружаются из OpenDota. Тренер видит дневник и проверяет отправленные разборы.
-      </p>
+      <div className="mb-6 flex items-center gap-2.5">
+        <h1>Мой прогресс</h1>
+        <Hint>
+          <p>Игры загружаются из OpenDota, реплеи и выводы записываются вручную.</p>
+          <p>Тренер видит дневник и проверяет отправленные разборы.</p>
+        </Hint>
+      </div>
       <WeeklyReplayReviews coach={coach} enabled={Boolean(season?.weeklyActivityStartsAt)}
         reviews={reviews.map(row => ({ id: row.id, matchId: row.matchId, takeaway: row.takeaway,
           author: coach ? displayName(row.user) : undefined,

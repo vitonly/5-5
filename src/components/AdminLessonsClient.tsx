@@ -163,7 +163,6 @@ export function AdminLessonsClient({ lessons }: { lessons: LessonDto[] }) {
       <CollapsibleCard
         variant="create"
         title={editingId ? "Редактировать занятие" : "Добавить занятие"}
-        description="Презентации, документы и файлы к занятию"
         open={formOpen || Boolean(editingId)}
         onOpenChange={(v) => {
           setFormOpen(v);

@@ -287,9 +287,6 @@ export function ProgressClient({
         <Card>
           <CardHeader>
             <CardTitle>Мой день</CardTitle>
-            <p className="text-sm text-[var(--text-3)]">
-              Рейтинговые игры подтягиваются из OpenDota. Реплеи и выводы пишете сами.
-            </p>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="max-w-[220px]">

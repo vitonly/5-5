@@ -6,7 +6,7 @@ export const metadata = { title: "Посещаемость · Админка" };
 export default function AdminAttendancePage() {
   return (
     <div>
-      <PageHeader eyebrow="Панель тренера" title="Посещаемость" description="Отметьте пришедших — +0.5 очка начислятся автоматически. Снятие отметки откатывает очки." />
+      <PageHeader eyebrow="Панель тренера" title="Посещаемость" hint="Отметьте пришедших — +0.5 очка начислятся автоматически. Снятие отметки откатывает очки." />
       <AdminAttendanceClient />
     </div>
   );

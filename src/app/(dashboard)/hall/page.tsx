@@ -38,7 +38,16 @@ export default async function HallOfFamePage({ searchParams }: { searchParams: P
 
   return (
     <div>
-      <PageHeader eyebrow="Рекорды по демкам" title="Зал славы" className="mb-5 min-[720px]:mb-6" />
+      <PageHeader
+        eyebrow="Рекорды по демкам"
+        title="Зал славы"
+        hint={
+          allTime
+            ? "Лучшие результаты за всю историю школы — только почёт, без очков."
+            : `Рекорд сезона даёт +${HALL_POINTS} очка, антирекорд −${HALL_POINTS}. Перебили — очки переходят новому держателю.`
+        }
+        className="mb-5 min-[720px]:mb-6"
+      />
 
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div role="tablist" aria-label="Период" className="inline-flex gap-1 rounded-[var(--radius-control)] bg-[var(--control)] p-1">
@@ -60,11 +69,6 @@ export default async function HallOfFamePage({ searchParams }: { searchParams: P
             </Link>
           ))}
         </div>
-        <p className="max-w-[560px] text-[13px] text-[var(--text-3)]">
-          {allTime
-            ? "Лучшие результаты за всю историю школы — только почёт, без очков."
-            : `Рекорд сезона даёт +${HALL_POINTS} очка, антирекорд −${HALL_POINTS}. Перебили — очки переходят новому держателю.`}
-        </p>
       </div>
 
       {!allTime && !seasonHall?.season ? (

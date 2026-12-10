@@ -32,7 +32,7 @@ export default async function AdminLessonsPage() {
       <PageHeader
         eyebrow="Панель тренера"
         title="Архив занятий"
-        description="Добавляйте материалы и жмите «Открыть» — только тогда ученики увидят занятие."
+        hint="Добавляйте материалы и жмите «Открыть» — только тогда ученики увидят занятие."
         className="mb-0 min-[720px]:mb-0"
       />
       <AdminLessonsClient lessons={lessons} />

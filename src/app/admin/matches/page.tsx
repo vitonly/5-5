@@ -88,7 +88,7 @@ export default async function AdminMatchesPage() {
 
   return (
     <div>
-      <PageHeader eyebrow="Панель тренера" title="Субботние 5v5" description="Запись, составы, результаты игр и MVP." />
+      <PageHeader eyebrow="Панель тренера" title="Субботние 5v5" />
       <div className="mb-8">
         <AdminSeriesCard
           series={activeSeries}

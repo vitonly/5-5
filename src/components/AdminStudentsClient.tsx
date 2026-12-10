@@ -1,5 +1,6 @@
 "use client";
 
+import { Hint } from "@/components/ui/hint";
 import { toast } from "@/components/ui/toast";
 import { confirmAction } from "@/components/ui/confirm";
 import { useMemo, useState } from "react";
@@ -286,11 +287,11 @@ export function AdminStudentsClient({ students }: { students: Student[] }) {
               >
                 Превью себе
               </Button>
+              <Hint label="Когда пароль попадает в рассылку">
+                Пароль для рассылки сохраняется только когда вы заново задаёте пароль в карточке
+                ученика. После успешной отправки временная копия стирается.
+              </Hint>
             </div>
-            <p className="text-sm text-[var(--text-3)]">
-              Пароль для рассылки сохраняется только когда вы заново задаёте пароль в карточке
-              ученика. После успешной отправки временная копия стирается.
-            </p>
           </CardHeader>
           {pendingNoTg.length > 0 && (
             <CardContent>
@@ -306,7 +307,7 @@ export function AdminStudentsClient({ students }: { students: Student[] }) {
       <CollapsibleCard
         variant="create"
         title="Добавить ученика"
-        description="Вход по логину и паролю. Доступы потом можно разослать в Telegram."
+        hint="Вход по логину и паролю. Доступы потом можно разослать в Telegram."
       >
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
@@ -352,7 +353,7 @@ export function AdminStudentsClient({ students }: { students: Student[] }) {
               </span>
             </span>
           }
-          description="Нет основной и/или дополнительных ролей — можно напомнить в Telegram"
+          hint="Нет основной и/или дополнительных ролей — можно напомнить в Telegram"
           headerExtra={
             <>
               <Button

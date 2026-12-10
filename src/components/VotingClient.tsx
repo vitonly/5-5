@@ -1,5 +1,6 @@
 "use client";
 
+import { Hint } from "@/components/ui/hint";
 import { Avatar } from "@/components/home/Avatar";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { fireConfetti } from "@/lib/confetti";
@@ -216,9 +217,14 @@ export function VotingClient({
             <p className="eyebrow">
               {SEASON_LABELS[openSeason.name]} {openSeason.year}
             </p>
-            <p className="mt-0.5 text-[15px] font-semibold text-[var(--text)]">
-              {allDone ? "Готово — вы оценили всех" : "Оцените тиммейтов"}
-            </p>
+            <div className="mt-0.5 flex items-center gap-2">
+              <p className="text-[15px] font-semibold text-[var(--text)]">
+                {allDone ? "Готово — вы оценили всех" : "Оцените тиммейтов"}
+              </p>
+              <Hint label="Как работает голосование">
+                Оценка 0–100 и тильт. Голос тренера и учеников — 50/50. Всё сохраняется сразу.
+              </Hint>
+            </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <SaveIndicator status={saveStatus} />
@@ -237,9 +243,6 @@ export function VotingClient({
             }}
           />
         </div>
-        <p className="mt-2 text-[12px] text-[var(--text-3)]">
-          Оценка 0–100 и тильт. Голос тренера и учеников — 50/50. Всё сохраняется сразу.
-        </p>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">

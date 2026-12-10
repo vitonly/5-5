@@ -1,5 +1,6 @@
 "use client";
 
+import { Hint } from "@/components/ui/hint";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { PlayerCard } from "@/components/PlayerCard";
@@ -201,40 +202,41 @@ export function ProfileForm({ user }: { user: UserWithProfile }) {
         </div>
 
         <div>
-          <Label>Мой рейтинг (медаль)</Label>
+<div className="mb-1.5 flex items-center gap-2">
+            <Label className="mb-0">Мой рейтинг (медаль)</Label>
+            <Hint>Рейтинг силы считается от медали, а не от числового MMR.</Hint>
+          </div>
           <div className="mt-2">
             <RankMedalPicker rankTier={rankTier} onChange={setRankTier} />
           </div>
           <p className="mt-2 text-xs text-[var(--text-3)]">
-            Сейчас: <b className="text-[var(--points)]">{rankLabel(rankTier)}</b>. Рейтинг силы
-            считается от медали, а не от числового MMR.
+            Сейчас: <b className="text-[var(--points)]">{rankLabel(rankTier)}</b>
           </p>
         </div>
 
         <div>
-          <Label htmlFor="steam">Steam / OpenDota (ссылка для сверки)</Label>
+<div className="mb-1.5 flex items-center gap-2">
+            <Label htmlFor="steam" className="mb-0">Steam / OpenDota (ссылка для сверки)</Label>
+            <Hint>Не влияет на рейтинг силы — только чтобы сверять профиль.</Hint>
+          </div>
           <Input
             id="steam"
             value={steamInput}
             onChange={(e) => setSteamInput(e.target.value)}
             placeholder="ID или ссылка opendota.com/players/..."
           />
-          <p className="mt-1 text-xs text-[var(--text-3)]">
-            Не влияет на рейтинг силы — только чтобы сверять профиль.
-            {openDotaUrl && (
-              <>
-                {" "}
-                <a
-                  href={openDotaUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-[var(--points)] underline"
-                >
-                  Открыть OpenDota
-                </a>
-              </>
-            )}
-          </p>
+          {openDotaUrl && (
+            <p className="mt-1 text-xs text-[var(--text-3)]">
+              <a
+                href={openDotaUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[var(--points)] underline"
+              >
+                Открыть OpenDota
+              </a>
+            </p>
+          )}
         </div>
 
         <div>
@@ -261,10 +263,10 @@ export function ProfileForm({ user }: { user: UserWithProfile }) {
         </div>
 
         <div>
-          <Label>Вторичные роли (до 3, с приоритетом)</Label>
-          <p className="mb-2 text-xs text-[var(--text-3)]">
-            Приоритет учитывается при раздаче позиций в 5 на 5. №1 — самый желаемый запасной вариант.
-          </p>
+          <div className="mb-2 flex items-center gap-2">
+            <Label className="mb-0">Вторичные роли (до 3, с приоритетом)</Label>
+            <Hint>Приоритет учитывается при раздаче позиций в 5 на 5. №1 — самый желаемый запасной вариант.</Hint>
+          </div>
           <div className="space-y-2">
             {secondaryRoles.map((role, index) => (
               <div key={`${role}-${index}`} className="flex items-center gap-2">

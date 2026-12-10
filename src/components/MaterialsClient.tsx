@@ -1,5 +1,6 @@
 "use client";
 
+import { Hint } from "@/components/ui/hint";
 import { useEffect, useMemo, useState } from "react";
 import { BookOpen, Check, ExternalLink, FileText, PlayCircle, RotateCcw } from "lucide-react";
 import { OfflineStreamRow, StreamCard } from "@/components/StreamCard";
@@ -416,6 +417,10 @@ function ViewedTab({
 
   return (
     <div className="space-y-8">
+      <div className="-mb-4 flex items-center gap-2 text-[13px] text-[var(--text-3)]">
+        Просмотренное
+        <Hint>Через 7 дней после отметки материал пропадает из основной ленты и остаётся только здесь.</Hint>
+      </div>
       {videos.length > 0 && (
         <section>
           <SectionHeader title="Видео" />
@@ -444,9 +449,6 @@ function ViewedTab({
           </div>
         </section>
       )}
-      <p className="text-xs text-[var(--text-3)]">
-        Через 7 дней после отметки материал пропадает из основной ленты и остаётся только здесь.
-      </p>
     </div>
   );
 }

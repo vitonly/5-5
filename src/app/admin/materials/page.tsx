@@ -11,7 +11,7 @@ export default async function AdminMaterialsPage() {
 
   return (
     <div>
-      <PageHeader eyebrow="Панель тренера" title="Материалы" description="Видео, эфиры и статьи для ленты учеников." />
+      <PageHeader eyebrow="Панель тренера" title="Материалы" />
       <AdminMaterialsClient materials={materials} />
     </div>
   );

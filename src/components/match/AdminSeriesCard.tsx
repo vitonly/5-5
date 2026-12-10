@@ -1,5 +1,6 @@
 "use client";
 
+import { Hint } from "@/components/ui/hint";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { CollapsibleCard } from "@/components/ui/collapsible-card";
@@ -94,13 +95,17 @@ export function AdminSeriesCard({
       <CollapsibleCard
         variant="create"
         title="Мини-сезон"
-        description="Несколько суббот со своей таблицей очков — например, «Игры по сертификатам»"
+        hint={
+          <>
+            <p>Несколько суббот со своей таблицей очков — например, «Игры по сертификатам».</p>
+            <p>
+              Очки за победы, ничьи и MVP в играх мини-сезона идут только в его таблицу — общие очки школы не
+              меняются. Прогнозов, зала славы и ачивок в этих играх нет.
+            </p>
+          </>
+        }
       >
         <div className="space-y-4">
-          <p className="text-sm text-[var(--text-3)]">
-            Очки за победы, ничьи и MVP в играх мини-сезона идут только в его таблицу — общие очки школы
-            не меняются. Прогнозов, зала славы и ачивок в этих играх нет.
-          </p>
           <div className="max-w-sm">
             <Label>Название</Label>
             <Input value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
@@ -135,10 +140,10 @@ export function AdminSeriesCard({
           >
             Закрыть мини-сезон
           </HoldButton>
+          <Hint label="Как создать игру мини-сезона">
+            Игру мини-сезона создают в карточке «Новый 5v5» ниже — выберите «{series.name}».
+          </Hint>
         </div>
-        <p className="text-xs text-[var(--text-3)]">
-          Игру мини-сезона создают в карточке «Новый 5v5» ниже — выберите «{series.name}».
-        </p>
         {picker}
       </div>
     </CollapsibleCard>

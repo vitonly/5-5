@@ -307,10 +307,6 @@ export function AdminAttendanceClient() {
       <Card>
         <CardHeader>
           <CardTitle>Новое занятие</CardTitle>
-          <p className="text-sm text-[var(--text-3)]">
-            Отмечайте всех сразу — очки (+{formatPoints(POINT_VALUES.LESSON_ATTEND)})
-            начислятся пакетом через мгновение. Снятие отметки откатывает очки.
-          </p>
         </CardHeader>
         <CardContent className="space-y-4">
           {todayGroups.length > 0 && (

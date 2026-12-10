@@ -30,12 +30,7 @@ export default async function LessonsPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-[var(--text)]">Архив занятий</h1>
-        <p className="mt-1 text-sm text-[var(--text-3)]">
-          Материалы занятий, которые открыл тренер
-        </p>
-      </div>
+      <h1 className="text-[var(--text)]">Архив занятий</h1>
       <LessonsArchiveClient lessons={lessons} />
     </div>
   );

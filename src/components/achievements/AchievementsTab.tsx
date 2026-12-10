@@ -1,4 +1,5 @@
 import { AchievementBadge, TIER_NAMES, TierDots } from "@/components/achievements/AchievementBadge";
+import { Hint } from "@/components/ui/hint";
 import { CATEGORY_LABELS, type AchievementCategory, type AchievementView } from "@/lib/achievements";
 import { formatShortDate } from "@/lib/format";
 import { formatPoints } from "@/lib/points";
@@ -79,7 +80,17 @@ export function AchievementsTab({
     <div className="space-y-6">
       <div className="surface-card flex flex-wrap items-center gap-x-6 gap-y-3 px-4 py-4 min-[720px]:px-5">
         <div className="min-w-0 flex-1">
-          <p className="eyebrow">Коллекция</p>
+          <div className="flex items-center gap-2">
+            <p className="eyebrow">Коллекция</p>
+            <Hint label="Как устроены ачивки">
+              <p>Нажми на ачивку (или наведи мышку) — увидишь прогресс.</p>
+              <p>
+                {isOwn
+                  ? "Секретные — попробуй найти; условие видишь только ты."
+                  : "У чужих секретных ачивок условие скрыто."}
+              </p>
+            </Hint>
+          </div>
           <p className="mt-1 font-display text-[22px] font-bold leading-tight">
             {unlockedCount}
             <span className="text-[var(--text-3)]"> / {totalCount}</span>
@@ -92,13 +103,15 @@ export function AchievementsTab({
           </div>
         </div>
         <div className="text-right">
-          <p className="text-[12px] text-[var(--text-3)]">Бонус за ачивки</p>
+          <div className="flex items-center justify-end gap-2">
+            <p className="text-[12px] text-[var(--text-3)]">Бонус за ачивки</p>
+            <Hint label="Сколько очков дают ачивки">
+              <p>Бронза — только значок.</p>
+              <p>Серебро +0.5 очка, золото +1, секретная +0.5.</p>
+            </Hint>
+          </div>
           <p className="font-mono-num text-[20px] font-bold text-[var(--points-ink)]">+{formatPoints(points)}</p>
         </div>
-        <p className="w-full text-[12px] text-[var(--text-3)]">
-          Бронза — значок, серебро +0.5 очка, золото +1, секретные +0.5. Наведи на ачивку, чтобы увидеть прогресс.
-          {isOwn ? " Секретные — попробуй найти; условие видишь только ты." : " У чужих секретных ачивок условие скрыто."}
-        </p>
       </div>
 
       {ORDER.map((cat) => {

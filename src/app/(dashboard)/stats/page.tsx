@@ -1,3 +1,4 @@
+import { Hint } from "@/components/ui/hint";
 import Link from "next/link";
 import { getSessionUser } from "@/lib/session";
 import { prisma } from "@/lib/db";
@@ -52,7 +53,7 @@ export default async function StatsPage({
       <PageHeader
         eyebrow="Рейтинг"
         title="Статистика"
-        description="Таблица очков по сезонам. Топ-3 в конце сезона получают призы."
+        hint="Таблица очков по сезонам. Топ-3 в конце сезона получают призы."
       />
       {selected?.finalizedAt && <Link href={`/hall?season=${selected.id}`} className="mb-4 inline-block text-sm underline">
         Зал славы этого сезона
@@ -122,10 +123,10 @@ export default async function StatsPage({
 
       {closedSeasons.length > 0 && (
         <section className="mt-10 space-y-3">
-          <h2 className="text-[17px] min-[720px]:text-[20px]">Архив сезонов</h2>
-          <p className="text-[13px] text-[var(--text-3)]">
-            При закрытии сезона очки сбрасываются до 0, но таблица остаётся здесь навсегда.
-          </p>
+          <div className="flex items-center gap-2">
+            <h2 className="text-[17px] min-[720px]:text-[20px]">Архив сезонов</h2>
+            <Hint>При закрытии сезона очки сбрасываются до 0, но таблица остаётся здесь навсегда.</Hint>
+          </div>
           <div className="surface-card divide-y divide-[var(--border-soft)] overflow-hidden">
             {closedSeasons.map((s) => (
               <Link

@@ -2,12 +2,14 @@
 
 import { useState } from "react";
 import { ChevronDown, Plus } from "lucide-react";
+import { Hint } from "@/components/ui/hint";
 import { cn } from "@/lib/utils";
 
 /** Карточка, которая сворачивается: формы «Добавить…» и архивные записи не занимают экран */
 export function CollapsibleCard({
   title,
   description,
+  hint,
   summary,
   defaultOpen = false,
   variant = "section",
@@ -22,6 +24,8 @@ export function CollapsibleCard({
   onOpenChange?: (open: boolean) => void;
   title: React.ReactNode;
   description?: React.ReactNode;
+  /** пояснение под значком «?» в шапке карточки */
+  hint?: React.ReactNode;
   /** короткая строка справа в свернутом виде (счёт, количество) */
   summary?: React.ReactNode;
   defaultOpen?: boolean;
@@ -76,6 +80,7 @@ export function CollapsibleCard({
             />
           )}
         </button>
+        {hint && <Hint>{hint}</Hint>}
         {headerExtra && <div className="flex shrink-0 items-center gap-2">{headerExtra}</div>}
       </div>
       {open && (

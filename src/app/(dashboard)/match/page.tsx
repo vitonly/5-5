@@ -1,3 +1,4 @@
+import { Hint } from "@/components/ui/hint";
 import { Star } from "lucide-react";
 import { getSessionUser } from "@/lib/session";
 import { prisma } from "@/lib/db";
@@ -132,10 +133,10 @@ export default async function MatchPage({
 
           {series && (
             <section>
-              <h2 className="mb-1 text-[17px] leading-snug min-[720px]:text-[20px]">Мини-сезон «{series.name}»</h2>
-              <p className="mb-3 text-[13px] text-[var(--text-3)]">
-                Отдельная таблица: очки за эти игры не идут в общие очки школы.
-              </p>
+              <div className="mb-3 flex items-center gap-2">
+                <h2 className="text-[17px] leading-snug min-[720px]:text-[20px]">Мини-сезон «{series.name}»</h2>
+                <Hint>Отдельная таблица: очки за эти игры не идут в общие очки школы.</Hint>
+              </div>
               <SeriesTable rows={seriesTable} viewerId={user.id} />
             </section>
           )}

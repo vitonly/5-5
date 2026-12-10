@@ -1,5 +1,6 @@
 "use client";
 
+import { Hint } from "@/components/ui/hint";
 import { toast } from "@/components/ui/toast";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -137,14 +138,10 @@ function ReviewAssignmentCard({
                   onChange={(e) => onUpdate({ excellent: e.target.checked })}
                   className="h-4 w-4 rounded border-[var(--border)]"
                 />
-                <div>
-                  <p className="text-sm font-medium text-[var(--success)]">
-                    Очень хорошо выполнена
-                  </p>
-                  <p className="text-xs text-[var(--text-3)]">
-                    +1 очко вместо +0.5 за принятую домашку
-                  </p>
-                </div>
+                <p className="text-sm font-medium text-[var(--success)]">
+                  Очень хорошо выполнена
+                </p>
+                <Hint>+1 очко вместо +0.5 за принятую домашку</Hint>
               </label>
 
               <Button onClick={onGrade}>Принять</Button>

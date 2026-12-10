@@ -1,16 +1,20 @@
+import { Hint } from "@/components/ui/hint";
 import { cn } from "@/lib/utils";
 
-/** Шапка страницы: надзаголовок, заголовок, пояснение и действия справа */
+/** Шапка страницы: надзаголовок, заголовок, подсказка «?» у заголовка, пояснение и действия справа */
 export function PageHeader({
   eyebrow,
   title,
   description,
+  hint,
   actions,
   className,
 }: {
   eyebrow?: React.ReactNode;
   title: React.ReactNode;
   description?: React.ReactNode;
+  /** пояснение, которое прячется под значок «?» рядом с заголовком */
+  hint?: React.ReactNode;
   actions?: React.ReactNode;
   className?: string;
 }) {
@@ -18,7 +22,10 @@ export function PageHeader({
     <header className={cn("mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-3 border-b border-border pb-4 min-[720px]:mb-8 min-[720px]:pb-6", className)}>
       <div className="min-w-0">
         {eyebrow && <p className="eyebrow mb-1.5">{eyebrow}</p>}
-        <h1 className="font-sans font-semibold tracking-[-0.025em]">{title}</h1>
+        <div className="flex items-center gap-2.5">
+          <h1 className="font-sans font-semibold tracking-[-0.025em]">{title}</h1>
+          {hint && <Hint>{hint}</Hint>}
+        </div>
         {description && (
           <p className="mt-1.5 max-w-[60ch] text-[14px] leading-relaxed text-[var(--text-2)]">{description}</p>
         )}
