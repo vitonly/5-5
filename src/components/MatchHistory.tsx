@@ -65,13 +65,14 @@ export function MatchHistory({
         <CardTitle className="text-base">{title}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-2">
-        {shown.map(renderRow)}
+        {/* на компьютере — два столбика, на телефоне — один */}
+        <div className="grid gap-2 min-[900px]:grid-cols-2">{shown.map(renderRow)}</div>
         {hidden.length > 0 && (
           <details className="group">
             <summary className="press inline-flex min-h-[40px] cursor-pointer list-none items-center rounded-[var(--radius-control)] px-3 text-sm font-medium text-[var(--text-2)] hover:text-[var(--text)] group-open:hidden [&::-webkit-details-marker]:hidden">
               Показать ещё {hidden.length}
             </summary>
-            <div className="space-y-2">{hidden.map(renderRow)}</div>
+            <div className="grid gap-2 min-[900px]:grid-cols-2">{hidden.map(renderRow)}</div>
           </details>
         )}
       </CardContent>
@@ -95,7 +96,7 @@ function renderRow(e: MatchHistoryEntry) {
       key={e.gameId}
       href={`/match?open=${e.sessionId}&game=${e.gameNumber}#m-${e.sessionId}`}
       title={`${result} — открыть матч`}
-      className={`press flex max-w-[560px] items-center justify-between gap-3 rounded-[var(--radius-control)] border px-3 py-2.5 text-sm transition hover:brightness-[0.97] ${tone}`}
+      className={`press flex min-w-0 items-center justify-between gap-3 rounded-[var(--radius-control)] border px-3 py-2.5 text-sm transition hover:brightness-[0.97] ${tone}`}
     >
       {e.heroId != null && (
         <DotaImg

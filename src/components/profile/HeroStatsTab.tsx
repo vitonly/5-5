@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Avatar } from "@/components/home/Avatar";
 import { PlayerLink } from "@/components/PlayerLink";
@@ -195,10 +196,13 @@ export function HeroStatsTab({ stats, viewer, isOwn }: { stats: ReplayStats; vie
                   const info = heroInfo(g.heroId);
                   const res = g.won == null ? null : g.won ? "Победа" : "Поражение";
                   return (
-                    <li
-                      key={`${g.sessionId}-${g.gameNumber}`}
-                      className="flex items-center gap-3 border-t border-[var(--border-soft)] py-2.5 pl-3 pr-4 min-[720px]:pl-4 min-[720px]:pr-5"
-                    >
+                    <li key={`${g.sessionId}-${g.gameNumber}`} className="border-t border-[var(--border-soft)]">
+                      {/* вся строка — ссылка на этот матч */}
+                      <Link
+                        href={`/match?open=${g.sessionId}&game=${g.gameNumber}#m-${g.sessionId}`}
+                        title="Открыть матч"
+                        className="flex items-center gap-3 py-2.5 pl-3 pr-4 transition-colors hover:bg-[var(--control)] min-[720px]:pl-4 min-[720px]:pr-5"
+                      >
                       <span
                         className={cn(
                           "h-9 w-1 shrink-0 rounded-full",
@@ -229,6 +233,7 @@ export function HeroStatsTab({ stats, viewer, isOwn }: { stats: ReplayStats; vie
                         <Kda k={g.kills} d={g.deaths} a={g.assists} className="block text-[13px]" />
                         <span className="font-mono-num text-[12px] font-semibold text-[var(--gold-ink)]">{formatK(g.netWorth)}</span>
                       </div>
+                      </Link>
                     </li>
                   );
                 })}

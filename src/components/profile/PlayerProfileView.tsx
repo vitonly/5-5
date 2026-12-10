@@ -278,7 +278,7 @@ export async function PlayerProfileView({
             />
           )}
           {/* Матчи — внизу обзора (отдельной вкладки «Матчи» больше нет) */}
-          <MatchHistory entries={matchHistory} title="Последние матчи 5v5" limit={5} />
+          <MatchHistory entries={matchHistory} title="Последние матчи 5v5" limit={6} />
         </>
       ),
     },
